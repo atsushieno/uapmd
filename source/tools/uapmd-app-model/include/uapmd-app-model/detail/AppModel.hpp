@@ -189,6 +189,12 @@ namespace uapmd_app {
         std::atomic<bool> shutting_down_{false};
         bool pluginsProcessingStopped_{false}; // main-thread only
         bool renderProcessingActive_{false}; // main-thread only; defers engine switch changes
+        struct ReloadMidiDevice {
+            std::string label;
+            std::string api;
+            bool enabled{};
+        };
+        std::unordered_map<int32_t, ReloadMidiDevice> reload_midi_devices_;
         std::atomic<bool> initialPluginScanStarted_{false};
         mutable std::mutex devicesMutex_;
         std::vector<DeviceEntry> devices_;
@@ -290,6 +296,8 @@ namespace uapmd_app {
         bool isScanning() const { return isScanning_; }
         bool isAudioEngineEnabled() const { return audioEngineEnabled_.load(std::memory_order_acquire) && sequencer_.engine()->audioWorkers().fault() == uapmd::AudioWorkerFault::None; }
         void setAudioEngineEnabled(bool enabled);
+        bool isReloadingPlugins() const { return sequencer_.engine()->isReloadingPlugins(); }
+        void reloadAllPlugins(std::function<void(std::string)> completed);
         void shutdownAudioEngine();
         void toggleAudioEngine();
         void updateAudioDeviceSettings(int32_t sampleRate, uint32_t bufferSize);

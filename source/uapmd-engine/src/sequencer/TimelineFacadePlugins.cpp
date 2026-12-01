@@ -563,56 +563,33 @@ namespace uapmd {
         return pending_plugin_mutations_.load(std::memory_order_acquire) != 0;
     }
 
-    void TimelineFacadeImpl::onPluginParameterChanged(
-            int32_t instanceId,
-            uint32_t parameterIndex,
-            double value) {
-        if (!remidy::EventLoop::runningOnMainThread()) {
-            dispatchToModelThread([this,
-                                   instanceId,
-                                   parameterIndex,
-                                   value] {
-                                       onPluginParameterChanged(
-                    instanceId,
-                    parameterIndex,
-                    value);
-            });
-            return;
-        }
-        const auto index = static_cast<int32_t>(parameterIndex);
-        plugin_parameter_values_[instanceId][index] = value;
-    }
-
     void TimelineFacadeImpl::onPluginStateChanged(int32_t instanceId) {
-        if (!remidy::EventLoop::runningOnMainThread()) {
-            dispatchToModelThread([this, instanceId] {
-                onPluginStateChanged(instanceId);
-            });
-            return;
-        }
-        if (pending_plugin_state_captures_.contains(instanceId))
+        const auto binding = plugin_change_bindings_.find(instanceId);
+        if (binding == plugin_change_bindings_.end() || binding->second.state_capture_pending)
             return;
         auto* instance = engine_.getPluginInstance(instanceId);
         if (!instance)
             return;
-        pending_plugin_state_captures_.insert(instanceId);
+        binding->second.state_capture_pending = true;
         instance->requestState(
             StateContextType::Project,
             false,
             nullptr,
-            [this, instanceId](
+            [this, instanceId, lifetime = std::weak_ptr(binding->second.lifetime)](
                 std::vector<uint8_t> state,
                 std::string error,
                 void*) mutable {
                     dispatchToModelThread(
                     [this,
                      instanceId,
+                     lifetime,
                      state = std::move(state),
                      error = std::move(error)]() mutable {
-                         pending_plugin_state_captures_.erase(instanceId);
-                        if (!error.empty())
+                        if (lifetime.expired())
                             return;
-                        plugin_state_values_[instanceId] = state;
+                        plugin_change_bindings_.at(instanceId).state_capture_pending = false;
+                        if (error.empty())
+                            plugin_state_values_[instanceId] = std::move(state);
                     });
             });
     }

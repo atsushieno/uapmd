@@ -159,6 +159,10 @@ namespace uapmd_plugin_hosting {
         uapmd_status_t startProcessing() override {
             if (!instance)
                 return -1;
+#ifdef __EMSCRIPTEN__
+            if (bypassed_ && instance->info() && instance->info()->format() == "WebCLAP")
+                return 0;
+#endif
             return static_cast<uapmd_status_t>(instance->startProcessing());
         }
 

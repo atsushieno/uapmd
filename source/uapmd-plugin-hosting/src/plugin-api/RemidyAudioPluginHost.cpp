@@ -14,7 +14,7 @@
 #include "uapmd-plugin-hosting/uapmd-plugin-hosting.hpp"
 
 namespace uapmd_plugin_hosting {
-    int32_t instanceIdSerial{0};
+    static std::atomic<int32_t> instance_id_serial{0};
 
 #ifdef __EMSCRIPTEN__
     bool trySendWebClapInputEvents(AudioPluginInstanceAPI* instance, const uapmd_ump_t* events, size_t sizeInBytes) {
@@ -48,6 +48,9 @@ uapmd_plugin_hosting::RemidyAudioPluginHost::RemidyAudioPluginHost() {
 }
 
 uapmd_plugin_hosting::RemidyAudioPluginHost::~RemidyAudioPluginHost() {
+    lifetime_.reset();
+    while (!instances.empty())
+        deletePluginInstance(instances.begin()->first);
 #if _WIN32
     if (comInitialized)
         CoUninitialize();
@@ -102,10 +105,45 @@ void uapmd_plugin_hosting::RemidyAudioPluginHost::createPluginInstance(uint32_t 
                                                         std::string &formatName,
                                                         std::string &pluginId,
                                                         std::function<void(int32_t instanceId, std::string error)>&& callback) {
+    const auto instanceId = instance_id_serial.fetch_add(1, std::memory_order_relaxed);
+    createPluginInstanceWithId(instanceId, sampleRate, bufferSize, mainInputChannels,
+                               mainOutputChannels, offlineMode, formatName, pluginId,
+        [instanceId, callback = std::move(callback)](std::string error) {
+            const auto result = error.empty() ? instanceId : -1;
+            callback(result, std::move(error));
+        });
+}
+
+void uapmd_plugin_hosting::RemidyAudioPluginHost::recreatePluginInstance(
+        int32_t instanceId, uint32_t sampleRate, uint32_t bufferSize,
+        std::optional<uint32_t> mainInputChannels, std::optional<uint32_t> mainOutputChannels,
+        bool offlineMode, const std::string& formatName, const std::string& pluginId,
+        std::function<void(std::string)> completed) {
+    if (instanceId >= instance_id_serial.load(std::memory_order_relaxed)) {
+        completed("The plugin instance ID has not been issued");
+        return;
+    }
+    createPluginInstanceWithId(instanceId, sampleRate, bufferSize, mainInputChannels,
+                               mainOutputChannels, offlineMode, formatName, pluginId, std::move(completed));
+}
+
+void uapmd_plugin_hosting::RemidyAudioPluginHost::createPluginInstanceWithId(
+        int32_t instanceId, uint32_t sampleRate, uint32_t bufferSize,
+        std::optional<uint32_t> mainInputChannels, std::optional<uint32_t> mainOutputChannels,
+        bool offlineMode, const std::string& formatName, const std::string& pluginId,
+        std::function<void(std::string)> completed) {
+    if (instanceId < 0) {
+        completed("Invalid plugin instance ID");
+        return;
+    }
+    if (instances.contains(instanceId)) {
+        completed("The plugin instance ID is already in use");
+        return;
+    }
     auto formats = scanning->formats();
     auto formatIt = std::ranges::find_if(formats, [&formatName](auto f) { return f->name() == formatName; });
     if (formatIt == formats.end()) {
-        callback(-1, "Plugin format not found: " + formatName);
+        completed("Plugin format not found: " + formatName);
         return;
     }
     auto format = *formatIt;
@@ -113,52 +151,75 @@ void uapmd_plugin_hosting::RemidyAudioPluginHost::createPluginInstance(uint32_t 
     auto entry = std::ranges::find_if(plugins, [&formatName,&pluginId](auto e) {
         return e->format() == formatName && e->pluginId() == pluginId;
     });
-    if (entry == plugins.end())
-        callback(-1, "Plugin not found");
-    else {
-        auto instancing = std::make_shared<PluginInstancing>(*scanning, format, *entry);
-        auto& configuration = instancing->configurationRequest();
-        configuration.sampleRate = sampleRate;
-        configuration.bufferSizeInSamples = bufferSize;
-        configuration.offlineMode = offlineMode;
-        configuration.mainInputChannels = mainInputChannels;
-        configuration.mainOutputChannels = mainOutputChannels;
-        auto cb = std::move(callback);
-        instancing->makeAlive([this,instancing,cb](std::string error) {
-            if (error.empty())
-                instancing->withInstance([this,instancing,cb](AudioPluginInstanceAPI* instance) {
-                    auto instanceId = instanceIdSerial++;
-                    // Only formats whose plugins can change their own state register this.
-                    if (auto* stateChange = dynamic_cast<PluginStateChangeExtension*>(
-                            instance->extension(kPluginStateChangeExtensionId)))
-                        stateChange->onPluginStateChanged([this, instanceId] {
-                            plugin_state_change_event_.notify(instanceId);
-                        });
-                    // The instance stays owned by the PluginInstancing that drives its
-                    // lifecycle, which is kept alive by this entry in the instance map.
-                    instances[instanceId] = instancing;
-                    cb(instanceId, "");
-                });
-            else {
-                cb(-1, error);
-            }
-        });
+    if (entry == plugins.end()) {
+        completed("Plugin not found");
+        return;
     }
+    auto instancing = std::make_shared<PluginInstancing>(*scanning, format, *entry);
+    auto& configuration = instancing->configurationRequest();
+    configuration.sampleRate = sampleRate;
+    configuration.bufferSizeInSamples = bufferSize;
+    configuration.offlineMode = offlineMode;
+    configuration.mainInputChannels = mainInputChannels;
+    configuration.mainOutputChannels = mainOutputChannels;
+    auto& binding = instances.try_emplace(instanceId, std::make_shared<InstanceBinding>()).first->second;
+    instancing->makeAlive([this, instanceId, instancing, completed = std::move(completed),
+                           hostLifetime = std::weak_ptr(lifetime_), bindingLifetime = std::weak_ptr(binding)](
+                              std::string error) {
+        auto publish = [this, instanceId, instancing, completed, hostLifetime, bindingLifetime,
+                        error = std::move(error)]() mutable {
+            if (hostLifetime.expired())
+                return;
+            if (bindingLifetime.expired()) {
+                completed("Plugin creation was cancelled");
+                return;
+            }
+            auto* instance = instancing->instance();
+            if (!error.empty() || !instance) {
+                instances.erase(instanceId);
+                completed(error.empty() ? "The new plugin instance is unavailable" : std::move(error));
+                return;
+            }
+            instances.at(instanceId)->instancing = instancing;
+            if (auto* stateChange = dynamic_cast<PluginStateChangeExtension*>(
+                    instance->extension(kPluginStateChangeExtensionId)))
+                stateChange->onPluginStateChanged([this, instanceId, bindingLifetime] {
+                    auto notify = [this, instanceId, bindingLifetime] {
+                        if (!bindingLifetime.expired())
+                            plugin_state_change_event_.notify(instanceId);
+                    };
+                    if (remidy::EventLoop::runningOnMainThread())
+                        notify();
+                    else
+                        remidy::EventLoop::enqueueTaskOnMainThread(std::move(notify));
+                });
+            completed({});
+        };
+        if (remidy::EventLoop::runningOnMainThread())
+            publish();
+        else
+            remidy::EventLoop::enqueueTaskOnMainThread(std::move(publish));
+    });
 }
 
 void uapmd_plugin_hosting::RemidyAudioPluginHost::deletePluginInstance(int32_t instanceId) {
-    instances.erase(instanceId);
+    auto binding = instances.extract(instanceId);
+    if (binding.empty())
+        return;
+    auto instancing = std::move(binding.mapped()->instancing);
+    binding.mapped().reset(); // Invalidate callbacks before tearing down the plugin.
 }
 std::vector<int32_t> uapmd_plugin_hosting::RemidyAudioPluginHost::instanceIds() {
     std::vector<int32_t> ret;
-    for (auto& i : instances)
-        ret.push_back(i.first);
+    for (const auto& [id, binding] : instances)
+        if (binding->instancing)
+            ret.push_back(id);
     return ret;
 }
 
 uapmd_plugin_hosting::AudioPluginInstanceAPI * uapmd_plugin_hosting::RemidyAudioPluginHost::getInstance(int32_t instanceId) {
     auto it = instances.find(instanceId);
-    return it == instances.end() || !it->second ? nullptr : it->second->instance();
+    return it == instances.end() || !it->second->instancing ? nullptr : it->second->instancing->instance();
 }
 
 remidy::EventListenerId uapmd_plugin_hosting::RemidyAudioPluginHost::addPluginStateChangeListener(std::function<void(int32_t)> listener) {
@@ -171,10 +232,7 @@ void uapmd_plugin_hosting::RemidyAudioPluginHost::removePluginStateChangeListene
 
 void uapmd_plugin_hosting::RemidyAudioPluginHost::onTrackGraphNodeAdded(int32_t instanceId, int32_t trackIndex, bool isMasterTrack, uint32_t order) {
 #ifdef __EMSCRIPTEN__
-    auto it = instances.find(instanceId);
-    if (it == instances.end() || !it->second)
-        return;
-    auto* remidy_instance = dynamic_cast<RemidyAudioPluginInstance*>(it->second->instance());
+    auto* remidy_instance = dynamic_cast<RemidyAudioPluginInstance*>(getInstance(instanceId));
     if (!remidy_instance)
         return;
     auto* webclap_instance = dynamic_cast<remidy::PluginInstanceWebCLAPControl*>(remidy_instance->rawInstance());

@@ -203,6 +203,11 @@ MainWindow::MainWindow(GuiDefaults defaults)
     uapmd_app::AppModel::instance().instanceRemoved.push_back(
         [this](int32_t instanceId) {
             // Cleanup plugin UI windows
+#if UAPMD_HAS_JSFX
+            // Detach the panel while its plugin is still alive.
+            if (uapmd_app::AppModel::instance().isReloadingPlugins())
+                framebufferPanels_.erase(instanceId);
+#endif
 #if defined(__ANDROID__)
             android_plugin_editors_.erase(instanceId);
 #endif
@@ -506,6 +511,23 @@ void MainWindow::render(void* window) {
                     ImGui::SetTooltip("A plugin failed during parallel processing. Select Serial in Settings, then click to restart.");
                 else
                     ImGui::SetTooltip(audioEngineEnabled ? "Click to turn off the audio engine" : "Click to turn on the audio engine");
+            }
+            ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+            if (contextActionArrowButton("##AudioEngineActions", ImGuiDir_Down))
+                ImGui::OpenPopup("AudioEngineActions");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Audio engine actions");
+            if (ImGui::BeginPopup("AudioEngineActions")) {
+                if (contextActionMenuItem("Reload all plugins")) {
+                    reload_plugins_message_.clear();
+                    remidy::EventLoop::enqueueTaskOnMainThread([this] {
+                        uapmd_app::AppModel::instance().reloadAllPlugins([this](std::string message) {
+                            std::lock_guard lock(reload_plugins_result_mutex_);
+                            reload_plugins_result_ = std::move(message);
+                        });
+                    });
+                }
+                ImGui::EndPopup();
             }
             ImGui::SameLine();
 
@@ -856,6 +878,36 @@ void MainWindow::render(void* window) {
 
         ImGui::Separator();
         timelineEditor_.render(uiScale_);
+
+        std::optional<std::string> reloadResult;
+        {
+            std::lock_guard lock(reload_plugins_result_mutex_);
+            reloadResult.swap(reload_plugins_result_);
+        }
+        if (reloadResult) {
+            reload_plugins_message_ = std::move(*reloadResult);
+            refreshInstances();
+            trackList_.markDirty();
+        }
+        const bool reloading = uapmd_app::AppModel::instance().isReloadingPlugins();
+        if (reloading || !reload_plugins_message_.empty())
+            ImGui::OpenPopup("Reload plugins");
+        if (ImGui::BeginPopupModal("Reload plugins", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (reloading) {
+                ImGui::TextUnformatted("Reloading plugins...");
+            } else if (!reload_plugins_message_.empty()) {
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 360.0f * uiScale_);
+                ImGui::TextUnformatted(reload_plugins_message_.c_str());
+                ImGui::PopTextWrapPos();
+                if (ImGui::Button("OK")) {
+                    reload_plugins_message_.clear();
+                    ImGui::CloseCurrentPopup();
+                }
+            } else {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
@@ -966,6 +1018,8 @@ void MainWindow::renderTimeStatus() {
 }
 
 bool MainWindow::requestClose() {
+    if (uapmd_app::AppModel::instance().isReloadingPlugins())
+        return false;
     if (noConfirmOnQuit_ || !uapmd_app::AppModel::instance().sequencer().engine()->isProjectDirty()) {
         isOpen_ = false;
         return true;

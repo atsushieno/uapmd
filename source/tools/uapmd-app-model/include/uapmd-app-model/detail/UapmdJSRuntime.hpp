@@ -135,7 +135,7 @@ private:
     std::shared_ptr<MutationJob> createMutationJob();
     auto mutationJobValue(const std::shared_ptr<MutationJob>& job);
     template <typename Value>
-    void completeMutationJob(
+    static void completeMutationJob(
         const std::shared_ptr<MutationJob>& job,
         Value result,
         std::string error = {});

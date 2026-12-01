@@ -3,7 +3,7 @@
 #include <queue>
 #include <mutex>
 #if ANDROID
-#include <android/looper.h>
+#include <unistd.h>
 #elif defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
 #include <emscripten/threading.h>
@@ -27,14 +27,8 @@ namespace remidy {
         void initializeOnUIThreadImpl() override {
         }
         bool runningOnMainThreadImpl() override {
-            // SDL3 main() runs on SDLThread, but we want UI tasks to run on Android UI thread.
-            // For now, we assume if we are on SDLThread we might need to delegate,
-            // or we can just check if we are on the actual UI thread.
-            // But runTaskOnMainThread uses this to decide if it should run immediately.
-            // If we want JNI calls to work, they MUST be on a thread with the class loader.
-            // SDLThread has it. Android UI thread has it.
-            // Let's just always delegate to Android UI thread for now if we want to be safe.
-            return false;
+            // The Activity looper runs on the process's initial thread.
+            return gettid() == getpid();
         }
         void enqueueTaskOnMainThreadImpl(std::function<void()>&& func) override {
             runOnAndroidUiThread(std::move(func));

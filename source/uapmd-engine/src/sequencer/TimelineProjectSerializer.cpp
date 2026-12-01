@@ -6,6 +6,7 @@
 #include <iostream>
 
 #include "ProjectSerialization.hpp"
+#include "PluginReloadGraph.hpp"
 #include "uapmd-plugin-hosting/uapmd-plugin-hosting.hpp"
 
 // Project loading and saving: staging asynchronous plug-in state and graph
@@ -100,11 +101,12 @@ namespace uapmd::timeline_detail {
 
         // Reports exactly once, from whichever asynchronous branch finishes
         // first. Plug-in state capture has several failure exits.
-        ProjectSaveCompletion complete = [operation](TimelineFacade::ProjectResult result) mutable {
-            if (!operation->callback)
-                return;
+        active_saves_.fetch_add(1, std::memory_order_acq_rel);
+        ProjectSaveCompletion complete = [this, operation](TimelineFacade::ProjectResult result) mutable {
+            active_saves_.fetch_sub(1, std::memory_order_acq_rel);
             auto callback = std::move(operation->callback);
-            callback(std::move(result));
+            if (callback)
+                callback(std::move(result));
         };
 
         std::string error;
@@ -125,6 +127,10 @@ namespace uapmd::timeline_detail {
     bool TimelineProjectSerializer::beginProjectSave(
         PendingProjectSaveContext& operation,
         std::string& error) {
+        if (engine_.isReloadingPlugins()) {
+            error = "Wait for plugin reload to finish before saving the project";
+            return false;
+        }
         if (engine_.frozenTrackManager().hasBusyTrack()) {
             error = "Unfreeze the busy track before saving the project";
             return false;
@@ -347,54 +353,36 @@ namespace uapmd::timeline_detail {
     void TimelineProjectSerializer::runPendingPluginStateCaptures(
         std::shared_ptr<PendingProjectSaveContext> operation,
         ProjectSaveCompletion complete) {
-        auto runNext = std::make_shared<std::function<void()>>();
-        *runNext = [this, operation, complete, runNext]() mutable {
-            if (operation->next_pending_state >= operation->pending_states.size()) {
-                writeSerializedProject(operation, complete);
+        if (operation->next_pending_state >= operation->pending_states.size()) {
+            writeSerializedProject(operation, complete);
+            return;
+        }
+
+        const auto& pending = operation->pending_states[operation->next_pending_state];
+        auto captured = [this, operation, complete](
+                std::vector<uint8_t> state, std::string error, void*) {
+            const auto& pending = operation->pending_states[operation->next_pending_state];
+            if (!error.empty()) {
+                complete({false, std::format(
+                    "Failed to retrieve plugin state for instance {}: {}",
+                    pending.instance_id, error)});
                 return;
             }
 
-            auto pending = operation->pending_states[operation->next_pending_state];
-            if (!pending.instance) {
-                ++operation->next_pending_state;
-                (*runNext)();
+            std::string writeError;
+            auto relativePath = sequencer_detail::writePluginStateBlob(
+                operation->project_dir, operation->plugin_state_dir, pending.scope_label,
+                pending.plugin_order, pending.instance_id, state, writeError);
+            if (!writeError.empty()) {
+                complete({false, std::move(writeError)});
                 return;
             }
-
-            pending.instance->requestState(
-                StateContextType::Project, false, nullptr,
-                [operation, complete, runNext, pending](
-                    std::vector<uint8_t> state, std::string error, void* callbackContext) mutable {
-                    (void) callbackContext;
-                    if (!error.empty()) {
-                        complete({false, std::format(
-                            "Failed to retrieve plugin state for instance {}: {}",
-                            pending.instance_id, error)});
-                        return;
-                    }
-
-                    std::string writeError;
-                    auto relativePath = sequencer_detail::writePluginStateBlob(
-                        operation->project_dir,
-                        operation->plugin_state_dir,
-                        pending.scope_label,
-                        pending.plugin_order,
-                        pending.instance_id,
-                        state,
-                        writeError);
-                    if (!writeError.empty()) {
-                        complete({false, std::move(writeError)});
-                        return;
-                    }
-
-                    if (pending.set_state_file)
-                        pending.set_state_file(relativePath);
-
-                    ++operation->next_pending_state;
-                    (*runNext)();
-                });
+            if (pending.set_state_file)
+                pending.set_state_file(relativePath);
+            ++operation->next_pending_state;
+            runPendingPluginStateCaptures(operation, complete);
         };
-        (*runNext)();
+        pending.instance->requestState(StateContextType::Project, false, nullptr, std::move(captured));
     }
 
     // Everything that can only happen once every plug-in has reported its
@@ -595,6 +583,10 @@ namespace uapmd::timeline_detail {
     // flight is holding on to, so neither may be running.
     bool TimelineProjectSerializer::canReplaceDocument(
         std::string_view action, std::string& error) const {
+        if (engine_.isReloadingPlugins()) {
+            error = "Wait for plugin reload to finish before " + std::string(action);
+            return false;
+        }
         if (engine_.frozenTrackManager().hasBusyTrack()) {
             error = "Unfreeze the busy track before " + std::string(action);
             return false;
@@ -611,6 +603,7 @@ namespace uapmd::timeline_detail {
     // set. A failed load leaves the partial replacement dirty; a successful
     // one establishes a clean history root at the end.
     void TimelineProjectSerializer::resetDocument(const std::filesystem::path& projectFile) {
+        discardPluginReloadGraphs(engine_);
         preserved_settings_.clear();
         preserved_extensions_root_.clear();
         facade_.commands().history().clear(false);
@@ -1287,8 +1280,27 @@ namespace uapmd::timeline_detail {
             SequencerTrack* sequencerTrack,
             UapmdProjectTrackData& projectTrack,
             const std::string& scopeLabel) {
-                if (!sequencerTrack)
+        if (!sequencerTrack)
             return;
+
+        if (const auto* snapshot = pendingPluginReloadGraph(engine_, *sequencerTrack)) {
+            for (size_t order = 0; order < snapshot->plugins.size(); ++order) {
+                const auto& plugin = snapshot->plugins[order];
+                std::string error;
+                const auto stateFile = sequencer_detail::writePluginStateBlob(
+                    operation.project_dir, operation.plugin_state_dir, scopeLabel, order,
+                    plugin.id, plugin.fragment.state, error);
+                if (!error.empty())
+                    throw std::runtime_error(error);
+                plugin.set_state_file(stateFile);
+            }
+            // Write this snapshot now, before another save can set its sidecar paths.
+            std::string error;
+            if (!saveProjectGraph(&projectTrack, sequencerTrack, operation.project_dir,
+                                  operation.graph_dir, scopeLabel, error))
+                throw std::runtime_error(error);
+            return;
+        }
 
         // A graph whose provider was unavailable at load time is carried
         // through as-is. Re-serializing it from the substitute runtime graph
@@ -1403,12 +1415,15 @@ namespace uapmd::timeline_detail {
             return true;
         }
 
+        const auto* snapshot = pendingPluginReloadGraph(engine_, *sequencerTrack);
         auto* provider = facade_.audioGraphProviderRegistry().get(sequencerTrack->graph());
-        if (!provider)
+        if (!provider) {
+            error = "The track's graph provider is unavailable";
             return false;
+        }
 
         std::vector<uint8_t> graphBytes;
-        if (!provider->saveProjectGraph(projectTrack->graph(), graphBytes)) {
+        if (!provider->saveProjectGraph(snapshot ? snapshot->data.get() : projectTrack->graph(), graphBytes)) {
             error = std::format("Failed to serialize graph {}", graphPath.string());
             return false;
         }

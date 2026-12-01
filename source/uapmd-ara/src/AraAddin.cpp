@@ -81,9 +81,14 @@ public:
             support_->setPluginEditorVisible(instanceId, visible);
     }
 
+    std::string preparePluginReload(int32_t instanceId) override {
+        return support_ ? support_->preparePluginReload(instanceId) : std::string{};
+    }
+
     void pluginInstanceWillBeDestroyed(int32_t instanceId) override {
-        if (support_ && attached_instances_.erase(instanceId) != 0)
-            support_->detachPlugin(instanceId);
+        attached_instances_.erase(instanceId);
+        if (support_)
+            support_->detachPlugin(instanceId, engine_->isReloadingPlugins());
     }
 
 private:

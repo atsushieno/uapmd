@@ -23,6 +23,8 @@
 #include "AudioWorkers.hpp"
 #include "AudioPerformanceCounter.hpp"
 #include "ScopedPluginProcessingMode.hpp"
+#include "PluginReloadGraph.hpp"
+#include "TimelineHistoryValues.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include "../devices/WebAudioWorkletIODevice.hpp"
@@ -218,6 +220,7 @@ namespace uapmd {
         };
         std::shared_ptr<PluginControlDispatch> plugin_control_dispatch_ =
             std::make_shared<PluginControlDispatch>();
+        std::atomic<uint64_t> plugin_binding_generation_{0};
         UapmdFunctionBlockManager function_block_manager{};
 
         // Playback state (managed by RealtimeSequencer)
@@ -240,6 +243,14 @@ namespace uapmd {
 
         // Plugin instance management
         std::unordered_map<int32_t, AudioPluginInstanceAPI*> plugin_instances_;
+        std::unordered_map<SequencerTrack*, std::shared_ptr<PluginReloadGraph>> pending_plugin_reloads_;
+        struct PluginReload;
+        std::atomic<bool> reloading_plugins_{false};
+        std::atomic<size_t> pending_plugin_creations_{0};
+        uapmd_status_t appendPluginNode(SequencerTrack& track, int32_t id,
+                                       AudioPluginInstanceAPI& instance, std::string nodeId);
+        friend const PluginReloadGraph* pendingPluginReloadGraph(SequencerEngine&, SequencerTrack&);
+        friend void discardPluginReloadGraphs(SequencerEngine&);
         std::mutex instance_map_mutex_;
         mutable std::mutex dirty_state_mutex_;
         std::unordered_set<std::string> dirty_track_reference_ids_;
@@ -444,6 +455,11 @@ namespace uapmd {
         bool replaceTrackGraph(uapmd_track_index_t trackIndex, std::unique_ptr<AudioPluginGraph>&& graph) override;
         void addPluginToTrack(int32_t trackIndex, std::string& format, std::string& pluginId, std::function<void(int32_t instanceId, int32_t trackIndex, std::string error)> callback, std::string restoreNodeId = {}) override;
         bool removePluginInstance(int32_t instanceId) override;
+        std::string pluginReloadBlocker() const override;
+        void reloadAllPlugins(std::function<void(int32_t)> beforeRelease,
+                              std::function<void(std::string)> completed) override;
+        bool isReloadingPlugins() const override { return reloading_plugins_.load(std::memory_order_acquire); }
+        const std::vector<uint8_t>* unloadedPluginState(int32_t instanceId) const override;
 
         uint8_t getInstanceGroup(int32_t instanceId) const override {
             for (const auto& t : tracks_)
@@ -1862,6 +1878,10 @@ namespace uapmd {
         const OfflineTrackRenderSettings& settings,
         std::string& error) {
         error.clear();
+        if (reloading_plugins_) {
+            error = "Plugin reload is in progress.";
+            return false;
+        }
         if (track_freeze_render_session_ ||
             track_freeze_render_active_.load(std::memory_order_acquire)) {
             error = "Another track render is already active.";
@@ -2304,6 +2324,18 @@ namespace uapmd {
             std::move(track), *plugin_host);
     }
 
+    uapmd_status_t SequencerEngineImpl::appendPluginNode(
+        SequencerTrack& track, int32_t id, AudioPluginInstanceAPI& instance, std::string nodeId) {
+        const auto status = track.graph().appendNodeSimple(id, &instance, [this, id] {
+            if (auto* plugin = plugin_host->getInstance(id))
+                plugin->bypassed(true);
+            plugin_host->deletePluginInstance(id);
+        }, std::move(nodeId));
+        if (status != 0)
+            plugin_host->deletePluginInstance(id);
+        return status;
+    }
+
     void SequencerEngineImpl::addPluginToPreparedTrack(
         PreparedSequencerTrack& prepared,
         std::string& format,
@@ -2315,7 +2347,12 @@ namespace uapmd {
             callback(-1, "The prepared track belongs to another engine");
             return;
         }
+        if (reloading_plugins_) {
+            callback(-1, "Plugin reload is in progress");
+            return;
+        }
 
+        ++pending_plugin_creations_;
         plugin_host->createPluginInstance(
             static_cast<uint32_t>(sampleRate),
             static_cast<uint32_t>(audio_buffer_size_in_frames),
@@ -2330,6 +2367,7 @@ namespace uapmd {
                 auto complete = [this, preparedImpl, callback = std::move(callback),
                                  instanceId, error = std::move(error),
                                  restoreNodeId = std::move(restoreNodeId)]() mutable {
+                    --pending_plugin_creations_;
                     if (instanceId < 0) {
                         callback(-1, "Could not create plugin: " + error);
                         return;
@@ -2342,17 +2380,8 @@ namespace uapmd {
                     }
 
                     auto& track = preparedImpl->track();
-                    const auto status = track.graph().appendNodeSimple(
-                        instanceId,
-                        instance,
-                        [this, instanceId] {
-                            if (auto* instance = plugin_host->getInstance(instanceId))
-                                instance->bypassed(true);
-                            plugin_host->deletePluginInstance(instanceId);
-                        },
-                        std::move(restoreNodeId));
+                    const auto status = appendPluginNode(track, instanceId, *instance, std::move(restoreNodeId));
                     if (status != 0) {
-                        plugin_host->deletePluginInstance(instanceId);
                         callback(
                             -1,
                             std::format(
@@ -2486,7 +2515,7 @@ namespace uapmd {
     }
 
     bool SequencerEngineImpl::removeTrack(uapmd_track_index_t index) {
-        if (frozen_track_manager_->isTrackBusy(index))
+        if (reloading_plugins_ || frozen_track_manager_->isTrackBusy(index))
             return false;
         if (index >= tracks_.size())
             return false;
@@ -2512,6 +2541,7 @@ namespace uapmd {
             }
             function_block_manager.deleteEmptyDevices();
         }
+        pending_plugin_reloads_.erase(tracks_[index].get());
         tracks_.erase(tracks_.begin() + static_cast<long>(index));
         sequence.tracks.erase(sequence.tracks.begin() + static_cast<long>(index));
         track_processing_flags_.erase(track_processing_flags_.begin() + static_cast<long>(index));
@@ -2534,7 +2564,7 @@ namespace uapmd {
     }
 
     bool SequencerEngineImpl::replaceTrackGraph(uapmd_track_index_t trackIndex, std::unique_ptr<AudioPluginGraph>&& graph) {
-        if (frozen_track_manager_->isTrackBusy(trackIndex))
+        if (reloading_plugins_ || frozen_track_manager_->isTrackBusy(trackIndex))
             return false;
         StructureMutationGuard mutationGuard(*this);
 
@@ -2549,7 +2579,7 @@ namespace uapmd {
                 context = sequence.tracks[static_cast<size_t>(trackIndex)];
         }
 
-        if (!track || !context || !graph)
+        if (!track || !context || !graph || pending_plugin_reloads_.contains(track))
             return false;
         if (!track->replaceGraph(std::move(graph)))
             return false;
@@ -2569,6 +2599,10 @@ namespace uapmd {
     }
 
     void SequencerEngineImpl::addPluginToTrack(int32_t trackIndex, std::string& format, std::string& pluginId, std::function<void(int32_t instanceId, int32_t trackIndex, std::string error)> callback, std::string restoreNodeId) {
+        if (reloading_plugins_) {
+            callback(-1, trackIndex, "Plugin reload is in progress");
+            return;
+        }
         if (frozen_track_manager_->isTrackBusy(trackIndex)) {
             callback(-1, trackIndex, "Track is busy freezing");
             return;
@@ -2581,7 +2615,13 @@ namespace uapmd {
                 return;
             }
         }
+        auto* track = targetMaster ? master_track_.get() : tracks_[trackIndex].get();
+        if (pending_plugin_reloads_.contains(track)) {
+            callback(-1, trackIndex, "Reload the track's plugins before adding another plugin");
+            return;
+        }
 
+        ++pending_plugin_creations_;
         plugin_host->createPluginInstance(static_cast<uint32_t>(sampleRate),
                                           static_cast<uint32_t>(audio_buffer_size_in_frames),
                                           default_input_channels_,
@@ -2593,6 +2633,7 @@ namespace uapmd {
                                            restoreNodeId = std::move(restoreNodeId)](int32_t instanceId, std::string error) mutable {
             auto complete = [this, trackIndex, targetMaster, callback, instanceId, error = std::move(error),
                              restoreNodeId = std::move(restoreNodeId)]() mutable {
+                --pending_plugin_creations_;
                 if (instanceId < 0) {
                     callback(-1, targetMaster ? kMasterTrackIndex : trackIndex, "Could not create plugin: " + error);
                     return;
@@ -2627,11 +2668,7 @@ namespace uapmd {
                 }
 
                 // Append to track's graph
-                auto status = track->graph().appendNodeSimple(instanceId, instance, [this,instanceId] {
-                    auto instance = plugin_host->getInstance(instanceId);
-                    instance->bypassed(true);
-                    plugin_host->deletePluginInstance(instanceId);
-                }, std::move(restoreNodeId));
+                const auto status = appendPluginNode(*track, instanceId, *instance, std::move(restoreNodeId));
                 if (status != 0) {
                     callback(-1, -1, std::format("Failed to append plugin to track {} (status {})", trackIndex, status));
                     return;
@@ -2679,7 +2716,400 @@ namespace uapmd {
         });
     }
 
+    const PluginReloadGraph* pendingPluginReloadGraph(SequencerEngine& engine, SequencerTrack& track) {
+        auto* impl = dynamic_cast<SequencerEngineImpl*>(&engine);
+        if (!impl)
+            return nullptr;
+        const auto it = impl->pending_plugin_reloads_.find(&track);
+        return it == impl->pending_plugin_reloads_.end() ? nullptr : it->second.get();
+    }
+
+    void discardPluginReloadGraphs(SequencerEngine& engine) {
+        auto* impl = dynamic_cast<SequencerEngineImpl*>(&engine);
+        if (!impl)
+            return;
+        SequencerEngineImpl::StructureMutationGuard guard(*impl);
+        for (const auto& [track, snapshot] : impl->pending_plugin_reloads_)
+            for (const auto& plugin : snapshot->plugins) {
+                // Still-live instances are handled by normal project teardown.
+                if (impl->getPluginInstance(plugin.id))
+                    continue;
+                impl->notifyPluginInstanceWillBeDestroyed(plugin.id);
+                track->removeInstance(plugin.id);
+            }
+        impl->pending_plugin_reloads_.clear();
+    }
+
+    const std::vector<uint8_t>* SequencerEngineImpl::unloadedPluginState(int32_t id) const {
+        for (const auto& [track, snapshot] : pending_plugin_reloads_)
+            for (const auto& plugin : snapshot->plugins)
+                if (plugin.id == id)
+                    return &plugin.fragment.state;
+        return nullptr;
+    }
+
+    struct SequencerEngineImpl::PluginReload : std::enable_shared_from_this<PluginReload> {
+        struct Work {
+            SequencerTrack* track;
+            PluginReloadGraph::Plugin* plugin;
+        };
+
+        std::shared_ptr<PluginControlDispatch> dispatch;
+        std::vector<std::pair<SequencerTrack*, std::shared_ptr<PluginReloadGraph>>> tracks;
+        std::vector<Work> plugins;
+        std::unordered_set<int32_t> recreated;
+        std::function<void(int32_t)> before_release;
+        std::function<void(std::string)> completed;
+        std::string messages;
+        size_t next{};
+
+        bool captureGraph(SequencerEngineImpl& engine, SequencerTrack& track) {
+            const auto& ids = track.orderedInstanceIds();
+            if (ids.empty())
+                return true;
+            if (const auto pending = engine.pending_plugin_reloads_.find(&track);
+                pending != engine.pending_plugin_reloads_.end()) {
+                tracks.emplace_back(&track, pending->second);
+            } else {
+                const auto* provider = engine.timeline_->audioGraphProviderRegistry().get(track.graph());
+                if (!provider)
+                    return false;
+                auto snapshot = std::make_shared<PluginReloadGraph>();
+                for (const auto id : ids) {
+                    auto* instance = engine.getPluginInstance(id);
+                    auto* node = track.graph().getPluginNode(id);
+                    if (!instance || !node)
+                        return false;
+                    const auto group = track.getInstanceGroup(id);
+                    snapshot->plugins.push_back({
+                        .id = id,
+                        .fragment = {
+                            .nodeId = node->nodeId(),
+                            .pluginId = instance->pluginId(),
+                            .format = instance->formatName(),
+                            .displayName = instance->displayName(),
+                            .groupIndex = group == 0xFF ? -1 : group
+                        }
+                    });
+                }
+                snapshot->data = createSerializedProjectGraph(*provider, ids, track.graph(), {},
+                    [&snapshot](int32_t, size_t order, AudioPluginInstanceAPI*, const auto& setStateFile) {
+                        snapshot->plugins.at(order).set_state_file = setStateFile;
+                    });
+                if (!snapshot->data || std::ranges::any_of(snapshot->plugins, [](const auto& plugin) {
+                        return !plugin.set_state_file;
+                    }))
+                    return false;
+                if (auto* edges = track.graph().getExtension<GraphConnectionExtension>())
+                    snapshot->connections = edges->connections();
+                tracks.emplace_back(&track, std::move(snapshot));
+            }
+            for (auto& plugin : tracks.back().second->plugins)
+                plugins.push_back({&track, &plugin});
+            return true;
+        }
+
+        // Inline completions must unwind out of the plugin before it is destroyed.
+        void post(std::function<void(SequencerEngineImpl&, PluginReload&)> task) {
+            remidy::EventLoop::enqueueTaskOnMainThread(
+                [self = shared_from_this(), task = std::move(task)] {
+                    if (auto* engine = self->dispatch->owner)
+                        task(*engine, *self);
+                });
+        }
+
+        void report(const PluginReloadGraph::Plugin& plugin, const std::string& error) {
+            if (!messages.empty())
+                messages += '\n';
+            messages += std::format("{}: {}", plugin.fragment.displayName, error);
+        }
+
+        void finish(SequencerEngineImpl& engine) {
+            engine.reloading_plugins_ = false;
+            completed(std::move(messages));
+        }
+
+        void captureNext(SequencerEngineImpl& engine) {
+            while (next < plugins.size()) {
+                auto* plugin = plugins[next++].plugin;
+                auto* instance = engine.getPluginInstance(plugin->id);
+                if (!instance)
+                    continue; // A failed reload already captured this plugin.
+                plugin->mode = instance->audioProcessingMode();
+                plugin->bypassed = instance->bypassed();
+                instance->requestState(uapmd_plugin_hosting::StateContextType::Project, true, nullptr,
+                    [self = shared_from_this(), plugin](std::vector<uint8_t> state, std::string error, void*) {
+                        self->post([plugin, state = std::move(state), error = std::move(error)](
+                                SequencerEngineImpl& engine, PluginReload& run) mutable {
+                            if (!error.empty() && plugin->fragment.format != "AAP") {
+                                run.report(*plugin, "Could not capture plugin state: " + error);
+                                run.finish(engine);
+                                return;
+                            }
+                            if (!error.empty())
+                                run.report(*plugin, "Current state unavailable. Restoring the last available state and parameters.");
+                            plugin->parameters.clear();
+                            if (state.empty() || !error.empty()) {
+                                auto* instance = engine.getPluginInstance(plugin->id);
+                                for (const auto& parameter : instance->parameterMetadataList()) {
+                                    const auto value = instance->getParameterValue(static_cast<int32_t>(parameter.index));
+                                    if (state.empty() || value != parameter.defaultPlainValue)
+                                        plugin->parameters.emplace(parameter.stableId, value);
+                                }
+                            }
+                            plugin->fragment.state = std::move(state);
+                            run.captureNext(engine);
+                        });
+                    });
+                return;
+            }
+
+            for (const auto& [track, plugin] : plugins) {
+                if (!engine.getPluginInstance(plugin->id))
+                    continue;
+                for (auto* listener : engine.plugin_instance_lifecycle_listeners_) {
+                    if (!listener)
+                        continue;
+                    const auto error = listener->preparePluginReload(plugin->id);
+                    if (error.empty())
+                        continue;
+                    report(*plugin, error);
+                    if (plugin->fragment.format != "AAP") {
+                        finish(engine);
+                        return;
+                    }
+                }
+            }
+
+            {
+                StructureMutationGuard guard(engine);
+                engine.plugin_binding_generation_.fetch_add(1, std::memory_order_release);
+                engine.transport_generation_.fetch_add(1, std::memory_order_release);
+                for (const auto& [track, snapshot] : tracks)
+                    engine.pending_plugin_reloads_.insert_or_assign(track, snapshot);
+                for (const auto& [track, plugin] : plugins) {
+                    auto* instance = engine.getPluginInstance(plugin->id);
+                    if (!instance)
+                        continue;
+                    instance->destroyUI();
+                    engine.notifyPluginInstanceWillBeDestroyed(plugin->id);
+                    if (auto device = engine.function_block_manager.getFunctionDeviceForInstance(plugin->id))
+                        device->destroyDevice(plugin->id);
+                    {
+                        std::lock_guard lock(engine.instance_map_mutex_);
+                        engine.plugin_instances_.erase(plugin->id);
+                    }
+                    if (before_release)
+                        before_release(plugin->id);
+                    if (!track->graph().removeNodeSimple(plugin->id)) {
+                        report(*plugin, "The graph could not remove the old plugin node.");
+                        {
+                            std::lock_guard lock(engine.instance_map_mutex_);
+                            engine.plugin_instances_[plugin->id] = instance;
+                        }
+                        engine.notifyPluginInstanceAdded(plugin->id, *instance);
+                    }
+                }
+                engine.function_block_manager.deleteEmptyDevices();
+            }
+            next = 0;
+            recreateNext(engine);
+        }
+
+        void recreateNext(SequencerEngineImpl& engine) {
+            while (next < plugins.size()) {
+                auto* plugin = plugins[next++].plugin;
+                if (engine.getPluginInstance(plugin->id))
+                    continue; // The graph refused removal.
+                engine.plugin_host->recreatePluginInstance(
+                    plugin->id, static_cast<uint32_t>(engine.sampleRate),
+                    static_cast<uint32_t>(engine.audio_buffer_size_in_frames),
+                    engine.default_input_channels_, engine.default_output_channels_,
+                    plugin->mode == uapmd_plugin_hosting::AudioProcessingMode::Offline,
+                    plugin->fragment.format, plugin->fragment.pluginId,
+                    [self = shared_from_this(), plugin](std::string error) {
+                        self->post([plugin, error = std::move(error)](
+                                SequencerEngineImpl& engine, PluginReload& run) mutable {
+                            if (!error.empty()) {
+                                run.report(*plugin, error);
+                                run.recreateNext(engine);
+                                return;
+                            }
+                            auto* instance = engine.plugin_host->getInstance(plugin->id);
+                            if (!instance) {
+                                run.report(*plugin, "The recreated plugin was not bound to its instance ID");
+                                run.recreateNext(engine);
+                                return;
+                            }
+                            if (instance->stopProcessing() != 0) {
+                                run.completeInstance(engine, *plugin, "Could not stop the new plugin for state restoration");
+                                return;
+                            }
+                            instance->setAudioProcessingMode(plugin->mode);
+                            if (plugin->fragment.state.empty()) {
+                                run.completeInstance(engine, *plugin, {});
+                                return;
+                            }
+                            instance->loadState(plugin->fragment.state,
+                                uapmd_plugin_hosting::StateContextType::Project, true, nullptr,
+                                [self = run.shared_from_this(), plugin](std::string error, void*) {
+                                    self->post([plugin, error = std::move(error)](
+                                            SequencerEngineImpl& engine, PluginReload& run) mutable {
+                                        run.completeInstance(engine, *plugin, std::move(error));
+                                    });
+                                });
+                        });
+                    });
+                return;
+            }
+            publishGraphs(engine);
+        }
+
+        void completeInstance(SequencerEngineImpl& engine, const PluginReloadGraph::Plugin& plugin, std::string error) {
+            if (!error.empty()) {
+                report(plugin, error);
+                engine.plugin_host->deletePluginInstance(plugin.id);
+            } else {
+                auto* instance = engine.plugin_host->getInstance(plugin.id);
+                if (!plugin.parameters.empty())
+                    for (const auto& parameter : instance->parameterMetadataList())
+                        if (const auto it = plugin.parameters.find(parameter.stableId); it != plugin.parameters.end())
+                            instance->setParameterValue(static_cast<int32_t>(parameter.index), it->second);
+                if (instance->bypassed() != plugin.bypassed)
+                    instance->bypassed(plugin.bypassed);
+                recreated.insert(plugin.id);
+            }
+            recreateNext(engine);
+        }
+
+        bool restoreGraph(SequencerEngineImpl& engine, SequencerTrack& track, const PluginReloadGraph& snapshot) {
+            // Keep the implicit chain if reappending reproduced its connections.
+            if (auto* dag = dynamic_cast<AudioPluginFullDAGraph*>(&track.graph())) {
+                if (std::ranges::equal(dag->connections(), snapshot.connections, [](const auto& a, const auto& b) {
+                    return a.id == b.id && a.source.instance_id == b.source.instance_id &&
+                        a.target.instance_id == b.target.instance_id && timeline_detail::graphConnectionEquivalent(a, b);
+                    }))
+                    return true;
+                dag->clearConnections();
+                for (const auto& connection : snapshot.connections)
+                    if (dag->connect(connection) != 0)
+                        return false;
+                return true;
+            }
+            const auto* provider = engine.timeline_->audioGraphProviderRegistry().get(track.graph());
+            return provider && provider->deserializeRuntimeGraph(snapshot.data.get(), track.graph(), track.orderedInstanceIds());
+        }
+
+        bool publishTrack(SequencerEngineImpl& engine, SequencerTrack& track, const PluginReloadGraph& snapshot,
+                          int32_t trackIndex) {
+            for (const auto& plugin : snapshot.plugins)
+                if (!recreated.contains(plugin.id))
+                    return false;
+
+            const bool master = trackIndex == kMasterTrackIndex;
+            for (const auto& plugin : snapshot.plugins) {
+                auto* instance = engine.plugin_host->getInstance(plugin.id);
+                if (engine.appendPluginNode(track, plugin.id, *instance, plugin.fragment.nodeId) != 0) {
+                    report(plugin, "Could not insert the recreated plugin into its track graph.");
+                    return false;
+                }
+                if (master) {
+                    auto* context = engine.master_track_context_.get();
+                    engine.ensureContextBusConfiguration(context, instance->audioBuses());
+                    applyTrackBusesLayout(&track, {
+                        static_cast<uint32_t>(context->audioInBusCount()),
+                        static_cast<uint32_t>(context->audioOutBusCount()), 1, 1
+                    });
+                } else {
+                    engine.ensureTrackBusConfiguration(trackIndex, instance->audioBuses());
+                }
+            }
+            if (!restoreGraph(engine, track, snapshot)) {
+                report(snapshot.plugins.front(), "Could not restore the track graph.");
+                return false;
+            }
+
+            {
+                std::lock_guard lock(engine.instance_map_mutex_);
+                for (const auto& plugin : snapshot.plugins)
+                    engine.plugin_instances_[plugin.id] = engine.plugin_host->getInstance(plugin.id);
+            }
+            engine.pending_plugin_reloads_.erase(&track);
+            for (uint32_t order = 0; order < snapshot.plugins.size(); ++order) {
+                const auto id = snapshot.plugins[order].id;
+                engine.plugin_host->onTrackGraphNodeAdded(id, trackIndex, master, order);
+                engine.notifyPluginInstanceAdded(id, *engine.getPluginInstance(id));
+            }
+            return true;
+        }
+
+        void publishGraphs(SequencerEngineImpl& engine) {
+            {
+                StructureMutationGuard guard(engine);
+                for (const auto& [track, snapshot] : tracks) {
+                    const auto trackIndex = engine.findTrackIndexForInstance(snapshot->plugins.front().id);
+                    if (!publishTrack(engine, *track, *snapshot, trackIndex))
+                        for (const auto& plugin : snapshot->plugins) {
+                            if (!recreated.contains(plugin.id))
+                                continue;
+                            auto* node = track->graph().getPluginNode(plugin.id);
+                            if (!node) {
+                                engine.plugin_host->deletePluginInstance(plugin.id);
+                            } else if (!track->graph().removeNodeSimple(plugin.id)) {
+                                report(plugin, "The graph could not remove the partially restored plugin node.");
+                                if (auto* instance = engine.plugin_host->getInstance(plugin.id)) {
+                                    {
+                                        std::lock_guard lock(engine.instance_map_mutex_);
+                                        engine.plugin_instances_[plugin.id] = instance;
+                                    }
+                                    engine.notifyPluginInstanceAdded(plugin.id, *instance);
+                                }
+                            }
+                        }
+                    engine.timeline_->onTrackGraphChanged(trackIndex);
+                }
+                engine.refreshFunctionBlockMappings();
+                engine.notifyPluginGraphChanged();
+                engine.reconfigureMixBusContext();
+                engine.reconfigureOutputAlignmentBuffers();
+                engine.resetProcessingState();
+            }
+            finish(engine);
+        }
+    };
+
+    std::string SequencerEngineImpl::pluginReloadBlocker() const {
+        if (reloading_plugins_ || pending_plugin_creations_ != 0 ||
+            offlineRendering() || frozen_track_manager_->hasBusyTrack() ||
+            timeline_->commands().history().state().busy || timeline_->hasPendingPluginMutations() ||
+            timeline_->hasActiveProjectIO())
+            return "Wait for the current project, plugin, or render operation to finish before reloading.";
+        return {};
+    }
+
+    void SequencerEngineImpl::reloadAllPlugins(std::function<void(int32_t)> beforeRelease,
+                                                std::function<void(std::string)> completed) {
+        if (auto error = pluginReloadBlocker(); !error.empty()) {
+            completed(std::move(error));
+            return;
+        }
+
+        auto run = std::make_shared<PluginReload>();
+        run->dispatch = plugin_control_dispatch_;
+        run->before_release = std::move(beforeRelease);
+        run->completed = std::move(completed);
+        if (!run->captureGraph(*this, *master_track_) ||
+            std::ranges::any_of(tracks_, [&](const auto& track) { return !run->captureGraph(*this, *track); })) {
+            run->completed("Could not capture the current plugin graph for reload.");
+            return;
+        }
+        reloading_plugins_ = true;
+        run->captureNext(*this);
+    }
+
     bool SequencerEngineImpl::removePluginInstance(int32_t instanceId) {
+        if (reloading_plugins_)
+            return false;
         StructureMutationGuard mutationGuard(*this);
         if (!isOnTrackFreezeRenderStepThread() &&
             frozen_track_manager_->isInstanceBusy(instanceId))
@@ -3067,7 +3497,9 @@ namespace uapmd {
                 // The non-RT output worker posts UI tasks. The audio coordinator
                 // only copies into a preallocated queue, never the event-loop
                 // task queue (which allocates and takes a mutex).
-                if (plugin_control_dispatch_->queue.try_enqueue({instanceId, paramId, value}))
+                if (plugin_control_dispatch_->queue.try_enqueue(PluginControlNotification{
+                        instanceId, paramId, value, false,
+                        plugin_binding_generation_.load(std::memory_order_acquire)}))
                     plugin_control_dispatch_->ready.store(true, std::memory_order_release);
                 else
                     plugin_control_dispatch_->dropped.fetch_add(1, std::memory_order_relaxed);
@@ -3083,7 +3515,7 @@ namespace uapmd {
     void SequencerEngineImpl::applyPluginPresetRequest(const PluginControlNotification& notification) {
         // Main/control thread only; the backend may complete the request later.
         StructureMutationGuard guard(*this);
-        if (notification.generation != transport_generation_.load(std::memory_order_acquire) ||
+        if (reloading_plugins_ || notification.generation != transport_generation_.load(std::memory_order_acquire) ||
             offline_rendering_.load(std::memory_order_acquire) ||
             track_freeze_render_active_.load(std::memory_order_acquire) ||
             audio_workers_.fault() != AudioWorkerFault::None)
@@ -3108,6 +3540,8 @@ namespace uapmd {
     void SequencerEngineImpl::notifyPluginOutputParameter(const PluginControlNotification& notification) {
         // Main thread: graph lookup takes non-realtime access, and listeners can
         // invoke UI/JS code. Removed instances are intentionally ignored.
+        if (notification.generation != plugin_binding_generation_.load(std::memory_order_acquire))
+            return;
         for (const auto& track : tracks_)
             if (auto* node = track->graph().getPluginNode(notification.instance_id)) {
                 node->parameterUpdateEvent().notify(notification.parameter_id, notification.value);
@@ -3587,7 +4021,7 @@ namespace uapmd {
         // Iterate backwards to preserve indices when erasing
         for (int i = static_cast<int>(tracks_.size()) - 1; i >= 0; --i) {
             auto& track = tracks_[static_cast<size_t>(i)];
-            if (track && track->graph().plugins().empty()) {
+            if (track && !pending_plugin_reloads_.contains(track.get()) && track->graph().plugins().empty()) {
                 // Busy-wait until audio thread is done processing this track
                 // This is typically a very short wait (microseconds to milliseconds)
                 while (track_processing_flags_[static_cast<size_t>(i)]->load(std::memory_order_acquire)) {

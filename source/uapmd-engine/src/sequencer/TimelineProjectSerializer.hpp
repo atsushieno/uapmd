@@ -10,6 +10,7 @@
 //
 // Private to the timeline facade implementation.
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -94,6 +95,7 @@ namespace uapmd::timeline_detail {
         // Preserve opaque addin data when its provider is not installed.
         std::map<std::string, std::string> preserved_settings_;
         std::filesystem::path preserved_extensions_root_;
+        std::atomic<unsigned> active_saves_{0};
 
     public:
         TimelineProjectSerializer(
@@ -107,6 +109,7 @@ namespace uapmd::timeline_detail {
 
         TimelineProjectSerializer(const TimelineProjectSerializer&) = delete;
         TimelineProjectSerializer& operator=(const TimelineProjectSerializer&) = delete;
+        bool isSavingProject() const { return active_saves_.load(std::memory_order_acquire) != 0; }
 
         void saveProject(
             const std::filesystem::path& file,

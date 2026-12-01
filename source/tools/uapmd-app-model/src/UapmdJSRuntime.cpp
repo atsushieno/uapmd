@@ -82,7 +82,7 @@ auto UapmdJSRuntime::mutationJobValue(
     result.setMember("jobId", job->id);
     result.setMember("state", job->state);
     result.setMember("error", job->error);
-    result.setMember("result", choc::json::parse(job->resultJson));
+    result.setMember("result", choc::json::parseValue(job->resultJson));
     return result;
 }
 
@@ -1308,6 +1308,17 @@ void UapmdJSRuntime::registerSequencerAudioDeviceAPI()
     impl_->context.registerFunction ("__remidy_is_audio_engine_enabled", [] (choc::javascript::ArgumentList) -> choc::value::Value
     {
         return choc::value::createBool (uapmd_app::AppModel::instance().isAudioEngineEnabled());
+    });
+
+    impl_->context.registerFunction ("__remidy_reload_all_plugins", [this] (choc::javascript::ArgumentList) -> choc::value::Value
+    {
+        auto job = createMutationJob();
+        AppModel::instance().reloadAllPlugins([job](std::string error) {
+            auto result = choc::value::createObject("PluginReloadResult");
+            result.setMember("success", error.empty());
+            completeMutationJob(job, std::move(result), std::move(error));
+        });
+        return mutationJobValue(job);
     });
 }
 

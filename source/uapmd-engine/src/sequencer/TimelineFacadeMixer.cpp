@@ -1,4 +1,5 @@
 #include "TimelineFacadeImpl.hpp"
+#include "PluginReloadGraph.hpp"
 
 // Track mixer state, device input routing and plug-in graph wiring.
 
@@ -125,6 +126,10 @@ namespace uapmd {
             std::string& error) {
                 const auto trackIndex = trackIndexForPersistentId(trackReferenceId);
         auto* track = resolveSequencerTrack(trackIndex);
+        if (track && pendingPluginReloadGraph(engine_, *track)) {
+            error = "Reload the track's plugins before editing its connections";
+            return false;
+        }
         auto* graph = track
             ? track->graph().getExtension<uapmd_graph::GraphConnectionExtension>()
             : nullptr;

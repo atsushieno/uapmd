@@ -196,7 +196,8 @@ namespace uapmd::ara {
         virtual AraStatus attachPlugin(
             int32_t pluginInstanceId,
             uapmd_plugin_hosting::AudioPluginInstanceAPI& pluginInstance) = 0;
-        virtual void detachPlugin(int32_t pluginInstanceId) = 0;
+        virtual void detachPlugin(int32_t pluginInstanceId, bool keepArchive = false) = 0;
+        virtual std::string preparePluginReload(int32_t pluginInstanceId) = 0;
 
         // Includes AAP-native documents as well as SDK document controllers.
         virtual bool hasAraBinding(int32_t pluginInstanceId) const = 0;

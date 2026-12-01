@@ -3,6 +3,7 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include "JsfxEditorPanel.hpp"
 #include "JsfxResourcesWindow.hpp"
@@ -173,6 +174,9 @@ class MainWindow {
 
         // UMP device name buffers for each instance
         std::unordered_map<int32_t, std::array<char, 128>> umpDeviceNameBuffers_;
+        std::string reload_plugins_message_;
+        std::mutex reload_plugins_result_mutex_;
+        std::optional<std::string> reload_plugins_result_;
 
     public:
         explicit MainWindow(GuiDefaults defaults = {});

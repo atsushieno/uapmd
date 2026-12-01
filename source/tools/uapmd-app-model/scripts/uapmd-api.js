@@ -228,7 +228,9 @@ globalThis.uapmd = {
     // project) so the realtime render thread does not compete for CPU; re-enable after.
     audio: {
         setEngineEnabled: (enabled) => __remidy_set_audio_engine_enabled(enabled),
-        isEngineEnabled: () => __remidy_is_audio_engine_enabled()
+        isEngineEnabled: () => __remidy_is_audio_engine_enabled(),
+        // Returns a MutationJob. Poll it with uapmd.mutations.getJob(jobId).
+        reloadAllPlugins: () => __remidy_reload_all_plugins()
     },
 
     // Sequencer API - Audio engine control and queries

@@ -10,13 +10,21 @@ namespace uapmd_plugin_hosting {
 
     class RemidyAudioPluginHost : public uapmd_plugin_hosting::AudioPluginHostingAPI {
         std::unique_ptr<uapmd_plugin_hosting::PluginScanTool> scanning;
-        // The PluginInstancing owns the instance and tears it down in order, so the map
-        // holds on to it rather than to the AudioPluginInstanceAPI directly.
-        std::map<int32_t,std::shared_ptr<uapmd_plugin_hosting::PluginInstancing>> instances{};
+        // An empty binding reserves the ID during async creation.
+        struct InstanceBinding {
+            std::shared_ptr<PluginInstancing> instancing;
+        };
+        std::map<int32_t, std::shared_ptr<InstanceBinding>> instances{};
         remidy::ParameterEventBase<void, int32_t> plugin_state_change_event_{};
+        std::shared_ptr<int> lifetime_{std::make_shared<int>()};
 #if _WIN32
         bool comInitialized{false};
 #endif
+        void createPluginInstanceWithId(int32_t instanceId, uint32_t sampleRate,
+                                        uint32_t bufferSize, std::optional<uint32_t> mainInputChannels,
+                                        std::optional<uint32_t> mainOutputChannels, bool offlineMode,
+                                        const std::string& format, const std::string& pluginId,
+                                        std::function<void(std::string)> completed);
 
     public:
         RemidyAudioPluginHost();
@@ -35,6 +43,11 @@ namespace uapmd_plugin_hosting {
                                   std::string &pluginId,
                                   std::function<void(int32_t instanceId, std::string error)>&& callback) override;
         void deletePluginInstance(int32_t instanceId) override;
+        void recreatePluginInstance(int32_t instanceId, uint32_t sampleRate, uint32_t bufferSize,
+                                    std::optional<uint32_t> mainInputChannels,
+                                    std::optional<uint32_t> mainOutputChannels, bool offlineMode,
+                                    const std::string& format, const std::string& pluginId,
+                                    std::function<void(std::string)> completed) override;
         void addPluginFormat(uapmd_plugin_hosting::AudioPluginFormat* format) override;
         std::vector<uapmd_plugin_hosting::AudioPluginFormat*> pluginFormats() override;
         std::vector<int32_t> instanceIds() override;

@@ -140,6 +140,12 @@ namespace uapmd {
         // a new plugin.
         virtual void addPluginToTrack(uapmd_track_index_t trackIndex, std::string& format, std::string& pluginId, std::function<void(int32_t instanceId, uapmd_track_index_t trackIndex, std::string error)> callback, std::string restoreNodeId = {}) = 0;
         virtual bool removePluginInstance(int32_t instanceId) = 0;
+        virtual std::string pluginReloadBlocker() const = 0;
+        // Run on the control thread with the device and plugin processing stopped.
+        virtual void reloadAllPlugins(std::function<void(int32_t)> beforeRelease,
+                                      std::function<void(std::string)> completed) = 0;
+        virtual bool isReloadingPlugins() const = 0;
+        virtual const std::vector<uint8_t>* unloadedPluginState(int32_t instanceId) const = 0;
         virtual bool removeTrack(uapmd_track_index_t trackIndex) = 0;
         virtual bool replaceTrackGraph(uapmd_track_index_t trackIndex, std::unique_ptr<uapmd_graph::AudioPluginGraph>&& graph) = 0;
 

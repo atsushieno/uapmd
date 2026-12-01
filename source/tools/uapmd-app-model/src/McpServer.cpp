@@ -423,6 +423,11 @@ static choc::value::Value buildToolDefinitions()
             R"j({"type":"object","required":["count"],"properties":{"count":{"type":"integer","minimum":0,"maximum":32}}})j"
         },
         {
+            "reload_all_plugins",
+            "Stop audio, recreate the current project's plugin instances in place, and restore the previous audio engine setting. Preserves current project edits. Poll the returned job with get_mutation_job.",
+            R"j({"type":"object","properties":{}})j"
+        },
+        {
             "list_plugins",
             "List available plugins. Optionally filter by format (VST3, AU, LV2, CLAP).",
             R"j({"type":"object","properties":{"format":{"type":"string","description":"Format filter: VST3, AU, LV2, CLAP"}}})j"
@@ -1637,6 +1642,9 @@ struct McpServer::Impl {
                 ensureJSRuntime();
                 toolResult = choc::json::parse(evalScript("({success: __remidy_configure_audio_workers(" + std::to_string(count) + ")})"));
             }
+            else if (toolName == "reload_all_plugins") {
+                toolResult = evalScriptValue("uapmd.audio.reloadAllPlugins()");
+            }
             else if (toolName == "get_history_state") {
                 ensureJSRuntime();
                 toolResult = choc::json::parse(evalScript("uapmd.sequencer.getHistoryState()"));
@@ -1674,12 +1682,11 @@ struct McpServer::Impl {
                     "uapmd.mutations.getJob(" + std::to_string(jobId) + ")"));
             }
             else if (toolName == "clear_mutation_job") {
-                ensureJSRuntime();
                 const auto jobId = getIntArg(args, "jobId");
                 if (jobId < 0)
                     throw std::invalid_argument("jobId is required");
-                toolResult = choc::json::parse(evalScript(
-                    "uapmd.mutations.clearJob(" + std::to_string(jobId) + ")"));
+                toolResult = evalScriptValue(
+                    "uapmd.mutations.clearJob(" + std::to_string(jobId) + ")");
             }
             else if (toolName == "get_track_freeze_state") toolResult = toolGetTrackFreezeState (args);
             else if (toolName == "set_track_freeze_policy") toolResult = toolSetTrackFreezePolicy (args);

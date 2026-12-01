@@ -76,6 +76,10 @@ If parallel processing fails -- audio workers miss their deadline, or a plugin f
 -- the button reads `Audio Engine: Restart`. Its tooltip says what to change in
 [Settings](#settings) (fewer workers, a larger buffer, or `Serial`); click it to restart.
 
+The arrow beside the engine switch opens **Reload all plugins**. This briefly releases
+the audio device and recreates the project's plugins while preserving unsaved edits and
+undo/redo history. On Android, use it to recover from a stopped plugin service.
+
 ### System
 
 ![The System menu](../images/uapmd-app-guide-command-menu.png)
@@ -622,10 +626,16 @@ the bundled `Demo`, `PluginState`, and `TestDAG` scripts. The demo script docume
 | `uapmd.scanTool.*` | Plugin scanning and caching |
 | `uapmd.instancing.*` | Plugin instance creation |
 | `uapmd.instance(id)` | A plugin instance -- `getParameters`, `setParameterValue`, `showUI` |
+| `uapmd.audio.*` | Audio engine on/off and plugin reload |
 | `uapmd.sequencer.*` | Audio engine, MIDI, and transport |
 
 There is also an object-oriented wrapper (`PluginScanTool`, `sequencer`) imported from
 `remidy-bridge`; both styles work.
+
+`uapmd.audio.reloadAllPlugins()` recreates the current project's plugins under their
+existing instance IDs and preserves unsaved edits and undo/redo history. It returns a
+mutation job. Poll `uapmd.mutations.getJob(jobId)` for its
+final state and any error. The `remidy-bridge` equivalent is `sequencer.reloadAllPlugins()`.
 
 Track listings from `uapmd.sequencer.getTrackInfos()` include a `properties` object with
 `color`, `path`, and `order`. Use the stable `trackId` to read or edit these properties:
@@ -670,6 +680,9 @@ transport (`play`, `stop`, `jump`, `set_tempo`), the graph (`connect_track_graph
 `ensure_dag_track_graph`, `revert_track_graph_to_simple`), history (`undo`, `redo`,
 `begin_compound`, `end_compound`), projects (`save_project`, `load_project`), presets, freezing,
 latency compensation state, and `run_script` for the JavaScript API above.
+
+Call `reload_all_plugins` with no arguments and poll `get_mutation_job` with the returned
+`jobId` to see when the reload finishes.
 
 `list_tracks` includes each track's `properties`. Call `get_track_properties` with
 `{"trackId":"track_1"}`, or `set_track_properties` with

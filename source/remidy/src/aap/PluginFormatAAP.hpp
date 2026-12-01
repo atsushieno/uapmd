@@ -100,6 +100,7 @@ namespace remidy {
             std::vector<remidy::PluginParameter *> parameter_list{};
             std::vector<remidy::PluginParameter *> per_note_controller_list{};
             std::vector<double> parameter_values{};
+            std::shared_ptr<int> parameter_callback_lifetime_{std::make_shared<int>()};
 
             // (Re)builds parameter_list/parameter_values from the current AAP instance metadata,
             // preserving existing parameter values by stable id. Used both at construction and
@@ -388,7 +389,11 @@ namespace remidy {
 
         class StateSupport : public PluginStateSupport {
             remidy::PluginInstanceAAP* owner;
+            std::mutex state_mutex_;
+            std::vector<uint8_t> last_state_;
             QueuedStateOperationManager queue_{};
+            std::pair<std::vector<uint8_t>, std::string> captureState();
+            std::string restoreState(std::vector<uint8_t>& state);
 
         public:
             StateSupport(remidy::PluginInstanceAAP* owner) : owner(owner) {}

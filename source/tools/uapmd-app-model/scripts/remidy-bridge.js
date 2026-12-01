@@ -356,6 +356,10 @@ export const sequencer = {
         return __remidy_sequencer_redo();
     },
 
+    reloadAllPlugins: function() {
+        return globalThis.uapmd.audio.reloadAllPlugins();
+    },
+
     getTrackInfos: function() {
         const tracks = __remidy_sequencer_getTrackInfos();
         return tracks.map(t => new TrackInfo(t));

@@ -561,7 +561,30 @@ public:
         std::string&,
         std::string&,
         std::function<void(int32_t, std::string)>&& callback) override {
-        const auto instanceId = next_instance_id_++;
+        createInstance(next_instance_id_++, std::move(callback));
+    }
+
+    void recreatePluginInstance(
+        int32_t instanceId,
+        uint32_t,
+        uint32_t,
+        std::optional<uint32_t>,
+        std::optional<uint32_t>,
+        bool,
+        const std::string&,
+        const std::string&,
+        std::function<void(std::string)> completed) override {
+        if (instanceId < 100 || instanceId >= next_instance_id_ || instances_.contains(instanceId)) {
+            completed("The instance ID is unavailable for recreation");
+            return;
+        }
+        createInstance(instanceId, [completed = std::move(completed)](int32_t, std::string error) {
+            completed(std::move(error));
+        });
+    }
+
+private:
+    void createInstance(int32_t instanceId, std::function<void(int32_t, std::string)> callback) {
         auto plugin = std::make_unique<MutableTimingPlugin>(defer_state_load_);
         plugin->notifyParameterAfterStateCompletion(
             notify_parameter_after_state_completion_);
@@ -579,6 +602,7 @@ public:
         callback(instanceId, {});
     }
 
+public:
     void deletePluginInstance(int32_t instanceId) override {
         instances_.erase(instanceId);
     }

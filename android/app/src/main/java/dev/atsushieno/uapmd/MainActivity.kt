@@ -4,6 +4,8 @@ import android.content.Intent
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.View
 import android.view.MotionEvent
@@ -111,11 +113,14 @@ class MainActivity : SDLActivity() {
         fun postNativeUiTask(token: Long) {
             val activity = SDLActivity.mSingleton
             if (activity != null) {
-                activity.runOnUiThread { nativeExecuteUiThreadTask(token) }
+                // A posted native task may destroy the plugin that just called back.
+                nativeUiHandler.post { nativeExecuteUiThreadTask(token) }
             } else {
                 nativeExecuteUiThreadTask(token)
             }
         }
+
+        private val nativeUiHandler by lazy { Handler(Looper.getMainLooper()) }
 
         @JvmStatic
         fun queryRemoteViewPreferredSize(

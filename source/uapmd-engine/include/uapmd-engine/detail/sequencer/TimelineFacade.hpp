@@ -238,6 +238,7 @@ public:
         ProjectMutationOrigin origin,
         ProjectUndoCompletion completion) = 0;
     virtual bool hasPendingPluginMutations() const = 0;
+    virtual bool hasActiveProjectIO() const = 0;
 
     virtual bool appendMidiEventsToClip(int32_t trackIndex, int32_t clipId,
         std::vector<uapmd_ump_t> words, std::vector<uint64_t> ticks) = 0;

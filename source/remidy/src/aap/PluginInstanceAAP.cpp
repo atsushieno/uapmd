@@ -211,7 +211,8 @@ remidy::StatusCode remidy::PluginInstanceAAP::stopProcessing() {
     auto* instance = aapInstance();
     if (!instance)
         return StatusCode::FAILED_TO_STOP_PROCESSING;
-    instance->deactivate();
+    if (instance->getInstanceState() == aap::PLUGIN_INSTANTIATION_STATE_ACTIVE)
+        instance->deactivate();
     return StatusCode::OK;
 }
 

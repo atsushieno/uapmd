@@ -1,4 +1,5 @@
 #include "TimelineFacadeImpl.hpp"
+#include "PluginReloadGraph.hpp"
 
 // Detached clip and track representations, and the structural mutations built
 // on them: capture, re-attach, add and remove.
@@ -7,6 +8,10 @@ namespace uapmd {
     void TimelineFacadeImpl::captureTrackFragment(int32_t trackIndex, TrackFragmentCallback callback) {
         if (!callback)
             return;
+        if (engine_.isReloadingPlugins()) {
+            callback(std::nullopt, "Wait for plugin reload to finish before capturing the track");
+            return;
+        }
         // Same constraint as capturing a clip: extensions archive plug-in
         // state here, which ARA forbids while the document is being edited.
         if (project_document_events_.inTransaction()) {
@@ -38,38 +43,38 @@ namespace uapmd {
             callback(std::nullopt, "The track's graph provider is unavailable");
             return;
         }
-        auto graphData = createSerializedProjectGraph(
-            *provider,
-            sequencerTrack->orderedInstanceIds(),
-            sequencerTrack->graph(),
-            [this](int32_t instanceId) { return engine_.getPluginInstance(instanceId); },
-            nullptr);
-        if (!graphData) {
-            callback(std::nullopt, "Could not capture the track graph");
-            return;
-        }
+        const auto* pendingReload = pendingPluginReloadGraph(engine_, *sequencerTrack);
+        auto graphData = pendingReload ? nullptr : createSerializedProjectGraph(
+            *provider, sequencerTrack->orderedInstanceIds(), sequencerTrack->graph(),
+            [this](int32_t instanceId) { return engine_.getPluginInstance(instanceId); });
         fragment->graphType = provider->id();
-        if (!provider->saveProjectGraph(graphData.get(), fragment->graphBytes)) {
+        auto* data = pendingReload ? pendingReload->data.get() : graphData.get();
+        if (!data || !provider->saveProjectGraph(data, fragment->graphBytes)) {
             callback(std::nullopt, "Could not serialize the track graph");
             return;
         }
 
         // Plugin descriptors now; their state is read asynchronously below.
         auto pluginInstanceIds = std::make_shared<std::vector<int32_t>>();
-        for (int32_t instanceId : sequencerTrack->orderedInstanceIds()) {
-            auto* instance = engine_.getPluginInstance(instanceId);
-            if (!instance)
-                continue;
-            ProjectTrackPluginFragment plugin;
-            if (auto* node = sequencerTrack->graph().getPluginNode(instanceId))
-                plugin.nodeId = node->nodeId();
-            plugin.pluginId = instance->pluginId();
-            plugin.format = instance->formatName();
-            plugin.displayName = instance->displayName();
-            const auto group = sequencerTrack->getInstanceGroup(instanceId);
-            plugin.groupIndex = group == 0xFF ? -1 : static_cast<int32_t>(group);
-            fragment->plugins.push_back(std::move(plugin));
-            pluginInstanceIds->push_back(instanceId);
+        if (pendingReload) {
+            for (const auto& plugin : pendingReload->plugins)
+                fragment->plugins.push_back(plugin.fragment);
+        } else {
+            for (int32_t instanceId : sequencerTrack->orderedInstanceIds()) {
+                auto* instance = engine_.getPluginInstance(instanceId);
+                if (!instance)
+                    continue;
+                ProjectTrackPluginFragment plugin;
+                if (auto* node = sequencerTrack->graph().getPluginNode(instanceId))
+                    plugin.nodeId = node->nodeId();
+                plugin.pluginId = instance->pluginId();
+                plugin.format = instance->formatName();
+                plugin.displayName = instance->displayName();
+                const auto group = sequencerTrack->getInstanceGroup(instanceId);
+                plugin.groupIndex = group == 0xFF ? -1 : static_cast<int32_t>(group);
+                fragment->plugins.push_back(std::move(plugin));
+                pluginInstanceIds->push_back(instanceId);
+            }
         }
 
         for (const auto& clip : timelineTrack->clipManager().getAllClips()) {

@@ -158,10 +158,14 @@ namespace uapmd {
         mutable std::mutex project_serialization_extensions_mutex_{};
         std::vector<ProjectSerializationExtension*> project_serialization_extensions_{};
         TrackPropertiesSerialization track_properties_serialization_{*this};
+        struct PluginChangeBinding {
+            std::shared_ptr<int> lifetime{std::make_shared<int>()};
+            remidy::EventListenerId parameter_listener_id{};
+            bool state_capture_pending{};
+        };
+        std::unordered_map<int32_t, PluginChangeBinding> plugin_change_bindings_;
         std::unordered_map<int32_t, std::unordered_map<int32_t, double>> plugin_parameter_values_{};
-        std::unordered_map<int32_t, remidy::EventListenerId> plugin_parameter_listener_ids_{};
         std::unordered_map<int32_t, std::vector<uint8_t>> plugin_state_values_{};
-        std::unordered_set<int32_t> pending_plugin_state_captures_{};
         remidy::EventListenerId plugin_state_change_listener_id_{0};
         std::atomic<uint32_t> pending_plugin_mutations_{0};
         uint32_t suppress_plugin_graph_notifications_{0};
@@ -576,10 +580,11 @@ namespace uapmd {
                         plugin_state_change_listener_id_);
             }
             engine_.removePluginInstanceLifecycleListener(*this);
-            for (const auto& [instanceId, listenerId] : plugin_parameter_listener_ids_) {
+            for (auto& [instanceId, binding] : plugin_change_bindings_) {
+                binding.lifetime.reset();
                 if (auto* instance = engine_.getPluginInstance(instanceId)) {
                     if (auto* support = instance->parameterSupport())
-                        support->parameterChangeEvent().removeListener(listenerId);
+                        support->parameterChangeEvent().removeListener(binding.parameter_listener_id);
                 }
             }
         }
@@ -989,11 +994,6 @@ namespace uapmd {
             int32_t parameterIndex,
             double value);
 
-        void onPluginParameterChanged(
-            int32_t instanceId,
-            uint32_t parameterIndex,
-            double value);
-
         void refreshPluginParameterCache(int32_t instanceId);
 
         void onPluginStateChanged(int32_t instanceId);
@@ -1001,6 +1001,7 @@ namespace uapmd {
         void pluginInstanceAdded(
             int32_t instanceId,
             AudioPluginInstanceAPI& instance) override {
+            auto& binding = plugin_change_bindings_.try_emplace(instanceId).first->second;
             plugin_state_values_[instanceId] = instance.saveStateSync();
             auto& values = plugin_parameter_values_[instanceId];
             for (const auto& parameter : instance.parameterMetadataList())
@@ -1009,25 +1010,26 @@ namespace uapmd {
             auto* support = instance.parameterSupport();
             if (!support)
                 return;
-            plugin_parameter_listener_ids_[instanceId] =
-                support->parameterChangeEvent().addListener(
-                [this, instanceId](uint32_t parameterIndex, double value) {
-                    onPluginParameterChanged(instanceId, parameterIndex, value);
+            binding.parameter_listener_id = support->parameterChangeEvent().addListener(
+                [this, instanceId, lifetime = std::weak_ptr(binding.lifetime)](uint32_t parameterIndex, double value) {
+                    dispatchToModelThread([this, instanceId, lifetime, parameterIndex, value] {
+                        if (!lifetime.expired())
+                            plugin_parameter_values_[instanceId][static_cast<int32_t>(parameterIndex)] = value;
+                    });
                 });
         }
 
         void pluginInstanceWillBeDestroyed(int32_t instanceId) override {
-            const auto listener = plugin_parameter_listener_ids_.find(instanceId);
-            if (listener != plugin_parameter_listener_ids_.end()) {
+            auto binding = plugin_change_bindings_.extract(instanceId);
+            if (!binding.empty()) {
+                binding.mapped().lifetime.reset();
                 if (auto* instance = engine_.getPluginInstance(instanceId)) {
                     if (auto* support = instance->parameterSupport())
-                        support->parameterChangeEvent().removeListener(listener->second);
+                        support->parameterChangeEvent().removeListener(binding.mapped().parameter_listener_id);
                 }
-                plugin_parameter_listener_ids_.erase(listener);
             }
             plugin_parameter_values_.erase(instanceId);
             plugin_state_values_.erase(instanceId);
-            pending_plugin_state_captures_.erase(instanceId);
         }
 
 
@@ -1112,6 +1114,9 @@ namespace uapmd {
             ProjectUndoCompletion completion) override;
 
         bool hasPendingPluginMutations() const override;
+        bool hasActiveProjectIO() const override {
+            return suppress_timeline_notification_ || serializer_.isSavingProject();
+        }
 
         static bool graphEndpointEquivalent(
             const uapmd_graph::AudioPluginGraphEndpoint& lhs,

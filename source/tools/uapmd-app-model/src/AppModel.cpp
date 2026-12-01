@@ -418,12 +418,9 @@ uapmd_app::AppModel::AppModel(size_t audioBufferSizeInFrames, size_t umpBufferSi
     plugin_state_change_dispatch_->app_model = this;
     auto dispatch = plugin_state_change_dispatch_;
     plugin_state_change_listener_id_ = sequencer_.engine()->pluginHost()->addPluginStateChangeListener([dispatch](int32_t instanceId) {
-        remidy::EventLoop::enqueueTaskOnMainThread([dispatch, instanceId] {
-            std::lock_guard lock(dispatch->mutex);
-            auto* appModel = dispatch->app_model;
-            if (appModel)
-                appModel->handlePluginStateChange(instanceId);
-        });
+        std::lock_guard lock(dispatch->mutex);
+        if (auto* appModel = dispatch->app_model)
+            appModel->handlePluginStateChange(instanceId);
     });
 
     // Start with a few empty tracks for the DAW layout
@@ -1283,6 +1280,8 @@ void uapmd_app::AppModel::completeAudioEngineShutdown() {
 }
 
 void uapmd_app::AppModel::setAudioEngineEnabled(bool enabled) {
+    if (isReloadingPlugins())
+        return;
     // Apply switch changes after the render releases the plugins and contexts.
     if (renderProcessingActive_) {
         audioEngineEnabled_.store(enabled, std::memory_order_release);
@@ -1359,6 +1358,94 @@ void uapmd_app::AppModel::setAudioEngineEnabled(bool enabled) {
             });
         });
     }
+}
+
+void uapmd_app::AppModel::reloadAllPlugins(std::function<void(std::string)> completed) {
+    auto* engine = sequencer_.engine();
+    if (auto error = engine->pluginReloadBlocker(); !error.empty()) {
+        completed(std::move(error));
+        return;
+    }
+    if (renderProcessingActive_ || transportController_->isRecording() || isScanning()) {
+        completed("Finish the current recording, render, or plugin scan before reloading.");
+        return;
+    }
+
+    joinAudioShutdownWorker();
+    const bool resumeTransport = pauseTransportForPluginMutation();
+    if (auto error = engine->pluginReloadBlocker(); !error.empty()) {
+        resumeTransportAfterPluginMutation(resumeTransport);
+        completed(std::move(error));
+        return;
+    }
+    // Preserve the switch setting independently of worker faults.
+    const bool wasEnabled = audioEngineEnabled_.exchange(false, std::memory_order_acq_rel);
+    engine->setEngineActive(false);
+    const bool wasPlaying = sequencer_.isAudioPlaying() != 0;
+    if (sequencer_.stopAudio() != 0 && (wasPlaying || sequencer_.isAudioPlaying())) {
+        audioEngineEnabled_.store(wasEnabled, std::memory_order_release);
+        engine->setEngineActive(wasEnabled);
+        resumeTransportAfterPluginMutation(resumeTransport);
+        completed("Could not stop the audio device for plugin reload.");
+        return;
+    }
+    engine->audioWorkers().resetFault();
+    for (const auto id : engine->pluginHost()->instanceIds())
+        if (auto* instance = engine->getPluginInstance(id))
+            instance->stopProcessing();
+    pluginsProcessingStopped_ = true;
+    engine->resetProcessingState();
+    engine->setOutputMuted(false);
+
+    std::unordered_map<int32_t, ReloadMidiDevice> midiDevices;
+    for (const auto id : engine->pluginHost()->instanceIds())
+        if (const auto device = getDeviceForInstance(id))
+            midiDevices.emplace(id, ReloadMidiDevice{
+                (*device)->label, (*device)->apiName, (*device)->running});
+
+    engine->reloadAllPlugins(
+        [this, midiDevices = std::move(midiDevices)](int32_t id) {
+            auto& device = reload_midi_devices_[id];
+            if (const auto it = midiDevices.find(id); it != midiDevices.end())
+                device = it->second;
+            forgetRemovedPluginInstance(id);
+        },
+        [this, engine, wasEnabled, resumeTransport, completed = std::move(completed)](
+                std::string error) mutable {
+            for (auto it = reload_midi_devices_.begin(); it != reload_midi_devices_.end();) {
+                const auto id = it->first;
+                if (engine->unloadedPluginState(id)) {
+                    ++it;
+                    continue;
+                }
+                auto device = std::move(it->second);
+                it = reload_midi_devices_.erase(it);
+                if (!engine->getPluginInstance(id))
+                    continue;
+                PluginInstanceConfig config;
+                config.deviceName = device.label;
+                config.apiName = device.api;
+                auto result = registerPluginInstanceInternal(
+                    id, device.label.empty() ? std::nullopt : std::optional{config});
+                if (device.enabled && !result.device && virtualMidiDevicesEnabled())
+                    enableUmpDevice(id, device.label);
+                if (!device.enabled && !device.label.empty() && result.device)
+                    disableUmpDevice(id);
+                for (auto& callback : instanceCreated)
+                    callback(result);
+            }
+            if (wasEnabled) {
+                setAudioEngineEnabled(true);
+                if (isAudioEngineEnabled())
+                    resumeTransportAfterPluginMutation(resumeTransport);
+                else {
+                    if (!error.empty())
+                        error += '\n';
+                    error += "Could not restart the audio engine.";
+                }
+            }
+            completed(std::move(error));
+        });
 }
 
 void uapmd_app::AppModel::shutdownAudioEngine() {
@@ -1443,7 +1530,9 @@ void uapmd_app::AppModel::handlePluginStateChange(int32_t instanceId) {
     // State restoration while a frozen track is rendering can make the plugin
     // report a change. It is not a document edit and must not cancel or loop a
     // freeze render.
-    if (renderProcessingActive_ || sequencer_.engine()->frozenTrackManager().isInstanceBusy(instanceId))
+    auto* engine = sequencer_.engine();
+    if (renderProcessingActive_ || engine->frozenTrackManager().isInstanceBusy(instanceId) ||
+        (engine->isReloadingPlugins() && engine->unloadedPluginState(instanceId)))
         return;
     markPluginInstanceTrackDirty(instanceId);
 }
@@ -1458,6 +1547,11 @@ uapmd::ProjectUndoState uapmd_app::AppModel::historyState() const {
         state.canUndo = false;
         state.canRedo = false;
         state.dirty = true;
+    }
+    if (isReloadingPlugins()) {
+        state.busy = true;
+        state.canUndo = false;
+        state.canRedo = false;
     }
     return state;
 }
@@ -1500,7 +1594,7 @@ void uapmd_app::AppModel::reconcileAfterHistoryMutation(
 void uapmd_app::AppModel::undo(HistoryMutationCallback callback) {
     if (!callback)
         return;
-    if (sequencer_.engine()->timeline().hasPendingPluginMutations()) {
+    if (isReloadingPlugins() || sequencer_.engine()->timeline().hasPendingPluginMutations()) {
         callback("A plug-in mutation is still completing");
         return;
     }
@@ -1522,7 +1616,7 @@ void uapmd_app::AppModel::undo(HistoryMutationCallback callback) {
 void uapmd_app::AppModel::redo(HistoryMutationCallback callback) {
     if (!callback)
         return;
-    if (sequencer_.engine()->timeline().hasPendingPluginMutations()) {
+    if (isReloadingPlugins() || sequencer_.engine()->timeline().hasPendingPluginMutations()) {
         callback("A plug-in mutation is still completing");
         return;
     }
@@ -1840,7 +1934,7 @@ void uapmd_app::AppModel::forgetRemovedPluginInstance(int32_t instanceId) {
 }
 
 void uapmd_app::AppModel::removePluginInstance(int32_t instanceId) {
-    if (sequencer_.engine()->frozenTrackManager().isInstanceBusy(instanceId))
+    if (isReloadingPlugins() || sequencer_.engine()->frozenTrackManager().isInstanceBusy(instanceId))
         return;
     const auto trackIndex =
         sequencer_.engine()->findTrackIndexForInstance(instanceId);
@@ -3914,6 +4008,7 @@ void uapmd_app::AppModel::saveProject(const std::filesystem::path& projectFile, 
 // container safely.
 void uapmd_app::AppModel::tearDownProjectInstances() {
     project_load_in_progress_ = true;
+    reload_midi_devices_.clear();
     std::unordered_set<int32_t> removedInstanceIds;
     if (auto* mt = sequencer_.engine()->masterTrack()) {
         auto ids = mt->orderedInstanceIds();
@@ -3971,6 +4066,10 @@ void uapmd_app::AppModel::resyncAfterProjectReplacement() {
 }
 
 void uapmd_app::AppModel::loadProject(const std::filesystem::path& projectFile, std::function<void(ProjectResult)> callback) {
+    if (isReloadingPlugins()) {
+        callback({false, "Wait for plugin reload to finish before loading a project"});
+        return;
+    }
     // Validate before replacing the current project: tearDownProjectInstances()
     // is destructive, while TimelineFacade::loadProject() otherwise performs
     // this validation internally before touching the existing timeline.
@@ -3995,6 +4094,10 @@ void uapmd_app::AppModel::loadProject(const std::filesystem::path& projectFile, 
 }
 
 void uapmd_app::AppModel::newProject(std::function<void(ProjectResult)> callback) {
+    if (isReloadingPlugins()) {
+        callback({false, "Wait for plugin reload to finish before starting a new project"});
+        return;
+    }
     tearDownProjectInstances();
 
     sequencer_.engine()->timeline().newProject(
@@ -4018,7 +4121,7 @@ void uapmd_app::AppModel::newProject(std::function<void(ProjectResult)> callback
 }
 
 bool uapmd_app::AppModel::startRenderToFile(const RenderToFileSettings& settings) {
-    if (settings.outputPath.empty() && !settings.outputHandle)
+    if (isReloadingPlugins() || (settings.outputPath.empty() && !settings.outputHandle))
         return false;
 
     auto job = std::make_shared<RenderJobState>();
@@ -4167,6 +4270,8 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
 
     try {
         onMainThread([&]() {
+            if (isReloadingPlugins())
+                throw std::runtime_error("Plugin reload is in progress.");
             // Finish an in-flight engine-off drain before taking ownership of
             // processing. Its queued completion must not stop plugins mid-render.
             joinAudioShutdownWorker();

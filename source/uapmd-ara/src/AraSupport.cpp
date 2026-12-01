@@ -67,6 +67,7 @@ namespace uapmd::ara {
             struct PendingArchive {
                 std::string archive_id;
                 std::vector<uint8_t> bytes;
+                std::string node_id;
             };
             std::map<int32_t, PendingArchive> pending_archives_{};
 
@@ -251,7 +252,6 @@ namespace uapmd::ara {
                 if (auto pendingIt = pending_archives_.find(pluginInstanceId); pendingIt != pending_archives_.end()) {
                     if (!controller->loadArchiveState(pendingIt->second.bytes, pendingIt->second.archive_id))
                         return AraStatus::BackendError;
-                    pending_archives_.erase(pendingIt);
                 }
 
                 const auto knownRoles =
@@ -277,13 +277,30 @@ namespace uapmd::ara {
                 return AraStatus::Ok;
             }
 
-            void detachPlugin(int32_t pluginInstanceId) override {
+            std::string preparePluginReload(int32_t pluginInstanceId) override {
+                auto it = ara_documents_.find(pluginInstanceId);
+                if (it == ara_documents_.end() || !it->second.controller)
+                    return {};
+                PendingArchive archive;
+                archive.node_id = nodeIdForInstance(pluginInstanceId);
+                if (!it->second.controller->saveArchiveState(archive.bytes, archive.archive_id))
+                    return "Could not capture the ARA document archive.";
+                if (!archive.bytes.empty())
+                    pending_archives_[pluginInstanceId] = std::move(archive);
+                else
+                    pending_archives_.erase(pluginInstanceId);
+                return {};
+            }
+
+            void detachPlugin(int32_t pluginInstanceId, bool keepArchive) override {
                 if (auto it = ara_documents_.find(pluginInstanceId); it != ara_documents_.end()) {
                     if (it->second.controller)
                         it->second.controller->bindPluginExtension(nullptr);
                     ara_documents_.erase(it);
                 }
                 session_->detachPlugin(pluginInstanceId);
+                if (!keepArchive)
+                    pending_archives_.erase(pluginInstanceId);
             }
 
             bool hasAraBinding(int32_t pluginInstanceId) const override {
@@ -367,6 +384,18 @@ namespace uapmd::ara {
                 manifest << "uapmd-ara-state-v2\n";
 
                 size_t archiveIndex = 0;
+                auto writeArchive = [&](const std::string& nodeId, const std::string& archiveId,
+                                        const std::vector<uint8_t>& archive) {
+                    if (archive.empty())
+                        return true;
+                    const auto path = std::filesystem::path("native") /
+                        (std::to_string(archiveIndex++) + ".bin");
+                    if (!context.writeExtensionFile(extensionId(), path, archive, error))
+                        return false;
+                    manifest << "native " << path.generic_string()
+                             << " " << archiveId << " " << nodeId << "\n";
+                    return true;
+                };
                 for (auto& [pluginInstanceId, document] : ara_documents_) {
                     if (!document.controller)
                         continue;
@@ -381,24 +410,23 @@ namespace uapmd::ara {
                         continue;
                     }
 
-                    std::vector<uint8_t> archive;
-                    std::string archiveId;
-                    if (!document.controller->saveArchiveState(archive, archiveId)) {
+                    PendingArchive archive;
+                    archive.node_id = nodeId;
+                    if (!document.controller->saveArchiveState(archive.bytes, archive.archive_id)) {
                         error = std::format("Failed to archive ARA document for plugin instance {}.", pluginInstanceId);
                         return false;
                     }
-                    if (archive.empty())
-                        continue;
-
-                    const auto archivePath = std::filesystem::path("native") / (std::to_string(archiveIndex++) + ".bin");
-                    if (!context.writeExtensionFile(extensionId(), archivePath, archive, error))
+                    if (!writeArchive(nodeId, archive.archive_id, archive.bytes))
                         return false;
-                    // Archive id before the node id, which runs to end of line
-                    // so that it may contain spaces.
-                    manifest << "native " << archivePath.generic_string()
-                             << " " << archiveId << " " << nodeId << "\n";
-
+                    if (!archive.bytes.empty())
+                        pending_archives_[pluginInstanceId] = std::move(archive);
+                    else
+                        pending_archives_.erase(pluginInstanceId);
                 }
+                for (const auto& [instanceId, archive] : pending_archives_)
+                    if (!ara_documents_.contains(instanceId) && !archive.node_id.empty())
+                        if (!writeArchive(archive.node_id, archive.archive_id, archive.bytes))
+                            return false;
 
                 return context.writeExtensionFile(
                     extensionId(),
@@ -684,10 +712,9 @@ namespace uapmd::ara {
                             error = std::format("Failed to restore ARA document for plugin instance {}.", pluginInstanceId);
                             return false;
                         }
-                    } else {
-                        pending_archives_[pluginInstanceId] =
-                            PendingArchive{std::move(archiveId), std::move(*archiveBytes)};
                     }
+                    pending_archives_[pluginInstanceId] =
+                        PendingArchive{std::move(archiveId), std::move(*archiveBytes), nodeIdForInstance(pluginInstanceId)};
                 }
 
                 return true;

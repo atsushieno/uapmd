@@ -64,7 +64,8 @@ void remidy::PluginInstanceAAP::ParameterSupport::installParametersChangedHandle
     auto remote = dynamic_cast<aap::RemotePluginInstance*>(owner->aapInstance());
     if (!remote)
         return;
-    remote->parametersChangedHandler = [this](aap::RemotePluginInstance& inst) {
+    remote->parametersChangedHandler = [this, lifetime = std::weak_ptr(parameter_callback_lifetime_)](
+            aap::RemotePluginInstance& inst) {
         // Trigger a NON-BLOCKING rescan. rebuildParameterListAsync issues async AAPXS calls and
         // returns immediately; its replies are delivered through the normal transport, so the
         // refresh completes once the audio cycle resumes after the preset/script load settles --
@@ -76,7 +77,9 @@ void remidy::PluginInstanceAAP::ParameterSupport::installParametersChangedHandle
         // VALUES propagate on their own via that RT path; here we only refresh remidy's view from
         // aap-core's already-cached metadata and notify listeners so the UI re-reads the new values.
         (void) inst;
-        remidy::EventLoop::enqueueTaskOnMainThread([this]() {
+        remidy::EventLoop::enqueueTaskOnMainThread([this, lifetime]() {
+            if (lifetime.expired())
+                return;
             rebuildParameterListFromPlugin();  // reads aap-core cached_parameters only; no AAPXS IPC
             parameterMetadataChangeEvent().notify();
         });
@@ -84,6 +87,7 @@ void remidy::PluginInstanceAAP::ParameterSupport::installParametersChangedHandle
 }
 
 remidy::PluginInstanceAAP::ParameterSupport::~ParameterSupport() {
+    parameter_callback_lifetime_.reset();
     // Detach the handler so a late AAPXS notification cannot dereference this destroyed support.
     if (auto remote = dynamic_cast<aap::RemotePluginInstance*>(owner->aapInstance()))
         remote->parametersChangedHandler = nullptr;
