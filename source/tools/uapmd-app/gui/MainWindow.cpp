@@ -22,6 +22,7 @@
 #include "MainWindow.hpp"
 #if defined(__ANDROID__)
 #include "AndroidPluginEditor.hpp"
+#include "../AndroidSessionPersistence.hpp"
 #endif
 
 #include "ContextActions.hpp"
@@ -574,9 +575,9 @@ void MainWindow::render(void* window) {
                         scriptEditor_.show();
                 }
 
-#ifdef UAPMD_HAS_MCP_SERVER
-                if (contextActionMenuItem("MCP Settings", showMcpSettings_))
-                    showMcpSettings_ = !showMcpSettings_;
+#if defined(UAPMD_HAS_MCP_SERVER) || defined(__ANDROID__)
+                if (contextActionMenuItem("App Settings", show_app_settings_))
+                    show_app_settings_ = !show_app_settings_;
 #endif
 
                 renderCommandMenuItems(commandRegistry_);
@@ -611,6 +612,14 @@ void MainWindow::render(void* window) {
                 if (contextActionMenuItem("Load Project")) {
                     handleLoadProject();
                 }
+#if defined(__ANDROID__)
+                if (autosave_) {
+                    ImGui::BeginDisabled(!autosave_->canLoad());
+                    if (contextActionMenuItem("Load from autosave"))
+                        handleLoadAutosave();
+                    ImGui::EndDisabled();
+                }
+#endif
                 if (contextActionMenuItem("Save Project")) {
                     handleSaveProject();
                 }
@@ -674,85 +683,6 @@ void MainWindow::render(void* window) {
                 showSelector = !showSelector;
             }
             ImGui::SameLine();
-#ifdef UAPMD_HAS_MCP_SERVER
-            if (showMcpSettings_) {
-#ifdef __EMSCRIPTEN__
-                // Wasm: MCP is always active as a C export.
-                ImGui::SetNextWindowSizeConstraints(
-                    ImVec2(280.0f * uiScale_, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
-                if (ImGui::Begin("MCP Settings", &showMcpSettings_)) {
-                    ImGui::TextDisabled("MCP  (WebAssembly)");
-                    ImGui::Separator();
-                    ImGui::TextWrapped("MCP is always active as a JavaScript export.");
-                    ImGui::Spacing();
-                    ImGui::TextUnformatted("JSON-RPC call:");
-                    ImGui::TextUnformatted("  Module.ccall(");
-                    ImGui::TextUnformatted("    'uapmd_mcp_call',");
-                    ImGui::TextUnformatted("    'string',['string'],[req])");
-                    ImGui::Spacing();
-                    ImGui::TextUnformatted("JS eval:");
-                    ImGui::TextUnformatted("  Module.ccall(");
-                    ImGui::TextUnformatted("    'uapmd_eval',");
-                    ImGui::TextUnformatted("    'string',['string'],[code])");
-                }
-                ImGui::End();
-#else
-                // Desktop / mobile: full connect/disconnect settings window.
-                ImGui::SetNextWindowSizeConstraints(
-                    ImVec2(280.0f * uiScale_, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
-                if (ImGui::Begin("MCP Settings", &showMcpSettings_)) {
-
-#ifdef UAPMD_MCP_HAS_HTTP_SERVER
-                    // Mode selector — only meaningful on desktop.
-                    ImGui::Text("Mode:");
-                    ImGui::SameLine();
-                    ImGui::RadioButton("Server", &mcpMode_, 0);
-                    ImGui::SameLine();
-                    ImGui::RadioButton("Client", &mcpMode_, 1);
-                    ImGui::Separator();
-#endif
-
-                    if (mcpMode_ == 0) {
-#ifdef UAPMD_MCP_HAS_HTTP_SERVER
-                        ImGui::InputInt("Port", &mcpPort_);
-                        if (mcpPort_ < 1024)  mcpPort_ = 1024;
-                        if (mcpPort_ > 65535) mcpPort_ = 65535;
-#endif
-                    } else {
-                        ImGui::TextUnformatted("Relay URL");
-                        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-                        ImGui::InputText("##mcpRelayUrl", mcpRelayUrl_, sizeof(mcpRelayUrl_));
-                        ImGui::Checkbox("Auto-reconnect", &mcpAutoReconnect_);
-                    }
-
-                    ImGui::Separator();
-                    if (mcpServer_) {
-                        const auto status = mcpServer_->statusMessage();
-                        ImGui::TextUnformatted(status.c_str());
-                    }
-
-                    const bool running = mcpServer_ != nullptr;
-                    if (ImGui::Button(running ? "Disconnect" : "Connect")) {
-                        if (running) {
-                            mcpServer_.reset();
-                        } else {
-                            if (mcpMode_ == 0) {
-#ifdef UAPMD_MCP_HAS_HTTP_SERVER
-                                mcpServer_ = std::make_unique<uapmd_app::McpServer>(mcpPort_);
-#endif
-                            } else {
-                                mcpServer_ = std::make_unique<uapmd_app::McpServer>(
-                                    std::string(mcpRelayUrl_), mcpAutoReconnect_);
-                            }
-                            if (mcpServer_)
-                                mcpServer_->start();
-                        }
-                    }
-                }
-                ImGui::End();
-#endif // __EMSCRIPTEN__
-            }
-#endif // UAPMD_HAS_MCP_SERVER
             // Transport controls
             auto& transport = appModel.transport();
             // Read the transport once for the whole toolbar. isPlaying() is a
@@ -908,6 +838,9 @@ void MainWindow::render(void* window) {
             }
             ImGui::EndPopup();
         }
+#if defined(__ANDROID__)
+        renderLoadAutosaveDialog();
+#endif
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
@@ -916,6 +849,9 @@ void MainWindow::render(void* window) {
     timelineEditor_.renderPluginSelectorWindow(uiScale_);
     timelineEditor_.renderPluginGraphWindow(uiScale_);
     renderDeviceSettingsWindow();
+#if defined(UAPMD_HAS_MCP_SERVER) || defined(__ANDROID__)
+    renderAppSettingsWindow();
+#endif
     addinManagerWindow_.render(uiScale_);
     panel_registry_.render();
     renderVirtualMidiDevicesWindow();
@@ -1018,6 +954,10 @@ void MainWindow::renderTimeStatus() {
 }
 
 bool MainWindow::requestClose() {
+#if defined(__ANDROID__)
+    if (loading_autosave_)
+        return false;
+#endif
     if (uapmd_app::AppModel::instance().isReloadingPlugins())
         return false;
     if (noConfirmOnQuit_ || !uapmd_app::AppModel::instance().sequencer().engine()->isProjectDirty()) {
@@ -1071,6 +1011,10 @@ void MainWindow::renderUnsavedProjectDialog() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Discard", ImVec2(100.0f * uiScale_, 0.0f))) {
+#if defined(__ANDROID__)
+            if (autosave_)
+                autosave_->discardPendingChanges();
+#endif
             uapmd_app::AppModel::instance().sequencer().engine()->clearTrackDirtyState();
             closeRequested_ = false;
             isOpen_ = false;
@@ -1117,6 +1061,94 @@ void MainWindow::renderNewProjectDialog() {
         ImGui::EndPopup();
     }
 }
+
+#if defined(UAPMD_HAS_MCP_SERVER) || defined(__ANDROID__)
+void MainWindow::renderAppSettingsWindow() {
+    if (!show_app_settings_)
+        return;
+
+#if defined(__ANDROID__)
+    constexpr float minimumWidth = 340.0f;
+#else
+    constexpr float minimumWidth = 280.0f;
+#endif
+    ImGui::SetNextWindowSizeConstraints(ImVec2(minimumWidth * uiScale_, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
+    if (ImGui::Begin("App Settings", &show_app_settings_)) {
+#if defined(__ANDROID__)
+        if (autosave_) {
+            int seconds = autosave_->intervalSeconds();
+            ImGui::SetNextItemWidth(115.0f * uiScale_);
+            if (ImGui::InputInt("Autosave (seconds, or 0)", &seconds))
+                autosave_->setIntervalSeconds(std::max(0, seconds));
+        }
+#endif
+#if defined(UAPMD_HAS_MCP_SERVER) && defined(__EMSCRIPTEN__)
+        ImGui::TextDisabled("MCP  (WebAssembly)");
+        ImGui::Separator();
+        ImGui::TextWrapped("MCP is always active as a JavaScript export.");
+        ImGui::Spacing();
+        ImGui::TextUnformatted("JSON-RPC call:");
+        ImGui::TextUnformatted("  Module.ccall(");
+        ImGui::TextUnformatted("    'uapmd_mcp_call',");
+        ImGui::TextUnformatted("    'string',['string'],[req])");
+        ImGui::Spacing();
+        ImGui::TextUnformatted("JS eval:");
+        ImGui::TextUnformatted("  Module.ccall(");
+        ImGui::TextUnformatted("    'uapmd_eval',");
+        ImGui::TextUnformatted("    'string',['string'],[code])");
+#elif defined(UAPMD_HAS_MCP_SERVER)
+        ImGui::SeparatorText("MCP");
+#ifdef UAPMD_MCP_HAS_HTTP_SERVER
+        // Mode selector — only meaningful on desktop.
+        ImGui::Text("Mode:");
+        ImGui::SameLine();
+        ImGui::RadioButton("Server", &mcpMode_, 0);
+        ImGui::SameLine();
+        ImGui::RadioButton("Client", &mcpMode_, 1);
+        ImGui::Separator();
+#endif
+
+        if (mcpMode_ == 0) {
+#ifdef UAPMD_MCP_HAS_HTTP_SERVER
+            ImGui::InputInt("Port", &mcpPort_);
+            if (mcpPort_ < 1024)  mcpPort_ = 1024;
+            if (mcpPort_ > 65535) mcpPort_ = 65535;
+#endif
+        } else {
+            ImGui::TextUnformatted("Relay URL");
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            ImGui::InputText("##mcpRelayUrl", mcpRelayUrl_, sizeof(mcpRelayUrl_));
+            ImGui::Checkbox("Auto-reconnect", &mcpAutoReconnect_);
+        }
+
+        ImGui::Separator();
+        if (mcpServer_) {
+            const auto status = mcpServer_->statusMessage();
+            ImGui::TextUnformatted(status.c_str());
+        }
+
+        const bool running = mcpServer_ != nullptr;
+        if (ImGui::Button(running ? "Disconnect" : "Connect")) {
+            if (running) {
+                mcpServer_.reset();
+            } else {
+                if (mcpMode_ == 0) {
+#ifdef UAPMD_MCP_HAS_HTTP_SERVER
+                    mcpServer_ = std::make_unique<uapmd_app::McpServer>(mcpPort_);
+#endif
+                } else {
+                    mcpServer_ = std::make_unique<uapmd_app::McpServer>(
+                        std::string(mcpRelayUrl_), mcpAutoReconnect_);
+                }
+                if (mcpServer_)
+                    mcpServer_->start();
+            }
+        }
+#endif
+    }
+    ImGui::End();
+}
+#endif
 
 void MainWindow::renderDeviceSettingsWindow() {
     if (!showDeviceSettingsWindow_) {
@@ -2107,6 +2139,10 @@ void MainWindow::handleSaveProject() {
         filters,
         [this](uapmd::DocumentPickResult pickResult) {
             if (!pickResult.success || pickResult.handles.empty()) {
+#if defined(__ANDROID__)
+                if (postSaveAction_ == PostSaveAction::LoadFromAutosave)
+                    cancelLoadAutosave();
+#endif
                 postSaveAction_ = PostSaveAction::None;
                 return;
             }
@@ -2117,6 +2153,10 @@ void MainWindow::handleSaveProject() {
                 std::move(handle),
                 [this](uapmd::DocumentIOResult ioResult) {
                     if (!ioResult.success) {
+#if defined(__ANDROID__)
+                        if (postSaveAction_ == PostSaveAction::LoadFromAutosave)
+                            cancelLoadAutosave();
+#endif
                         postSaveAction_ = PostSaveAction::None;
                         platformError("Save Failed", ioResult.error);
                         return;
@@ -2131,6 +2171,11 @@ void MainWindow::handleSaveProject() {
                         case PostSaveAction::NewProject:
                             startNewProject();
                             break;
+#if defined(__ANDROID__)
+                        case PostSaveAction::LoadFromAutosave:
+                            startLoadAutosave();
+                            break;
+#endif
                         case PostSaveAction::None:
                             break;
                     }
@@ -2192,6 +2237,85 @@ void MainWindow::handleLoadProject() {
         }
     );
 }
+
+#if defined(__ANDROID__)
+void MainWindow::handleLoadAutosave() {
+    autosave_->setPaused(true);
+    if (uapmd_app::AppModel::instance().sequencer().engine()->isProjectDirty()) {
+        confirm_autosave_load_ = true;
+        return;
+    }
+    startLoadAutosave();
+}
+
+void MainWindow::startLoadAutosave() {
+    loading_autosave_ = true;
+    remidy::EventLoop::enqueueTaskOnMainThread([this] {
+        autosave_->load([this](uapmd_app::AppModel::ProjectResult result) {
+            loading_autosave_ = false;
+            autosave_->setPaused(false);
+            if (!result.success)
+                autosave_load_error_ = std::move(result.error);
+        });
+    });
+}
+
+void MainWindow::cancelLoadAutosave() {
+    autosave_->setPaused(false);
+}
+
+void MainWindow::renderLoadAutosaveDialog() {
+    constexpr auto confirmTitle = "Load from autosave##confirmAutosave";
+    if (confirm_autosave_load_) {
+        ImGui::OpenPopup(confirmTitle);
+        confirm_autosave_load_ = false;
+    }
+
+    if (ImGui::BeginPopupModal(confirmTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("The current project has unsaved changes.\nLoading the autosave replaces it.");
+        if (ImGui::Button("Save Project")) {
+            postSaveAction_ = PostSaveAction::LoadFromAutosave;
+            handleSaveProject();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Discard")) {
+            startLoadAutosave();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) {
+            cancelLoadAutosave();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    if (loading_autosave_ && !ImGui::IsPopupOpen("Loading autosave"))
+        ImGui::OpenPopup("Loading autosave");
+    if (ImGui::BeginPopupModal("Loading autosave", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (loading_autosave_)
+            ImGui::TextUnformatted("Restoring project and plug-ins…");
+        else
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    if (!autosave_load_error_.empty() && !loading_autosave_
+        && !ImGui::IsPopupOpen("Load Autosave Failed"))
+        ImGui::OpenPopup("Load Autosave Failed");
+    if (ImGui::BeginPopupModal("Load Autosave Failed", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340.0f * uiScale_);
+        ImGui::TextUnformatted(autosave_load_error_.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("OK")) {
+            autosave_load_error_.clear();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+}
+#endif
 
 void MainWindow::toggleTheme() {
     currentTheme_ = (currentTheme_ == remidy_imgui::ThemeMode::Dark) ? remidy_imgui::ThemeMode::Light : remidy_imgui::ThemeMode::Dark;

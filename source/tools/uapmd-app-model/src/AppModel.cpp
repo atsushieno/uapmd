@@ -125,7 +125,7 @@ void markTimelineTrackClipsNeedsFileSave(TimelineTrack* track) {
         track->clipManager().setClipNeedsFileSave(clip.clipId, true);
 }
 
-void markLoadedArchiveClipsNeedsFileSave(AppModel& appModel) {
+void markLoadedClipsNeedsFileSave(AppModel& appModel) {
     for (auto* track : appModel.getTimelineTracks())
         markTimelineTrackClipsNeedsFileSave(track);
     markTimelineTrackClipsNeedsFileSave(appModel.getMasterTimelineTrack());
@@ -1534,6 +1534,7 @@ void uapmd_app::AppModel::handlePluginStateChange(int32_t instanceId) {
     if (renderProcessingActive_ || engine->frozenTrackManager().isInstanceBusy(instanceId) ||
         (engine->isReloadingPlugins() && engine->unloadedPluginState(instanceId)))
         return;
+    plugin_state_revision_.fetch_add(1, std::memory_order_relaxed);
     markPluginInstanceTrackDirty(instanceId);
 }
 
@@ -3879,7 +3880,8 @@ void uapmd_app::AppModel::loadProjectFromDocument(DocumentHandle handle,
 
 void uapmd_app::AppModel::loadProjectFromResolvedPath(
     const std::filesystem::path& projectFile,
-    std::function<void(ProjectResult)> callback)
+    std::function<void(ProjectResult)> callback,
+    bool bundleMediaOnSave)
 {
     // Keep the previously loaded archive data alive unless we successfully load a new project.
     std::error_code existsEc;
@@ -3890,8 +3892,10 @@ void uapmd_app::AppModel::loadProjectFromResolvedPath(
 
     if (!ProjectArchive::isArchive(projectFile)) {
         loadProject(projectFile,
-            [this, callback = std::move(callback)](ProjectResult result) mutable {
+            [this, callback = std::move(callback), bundleMediaOnSave](ProjectResult result) mutable {
                 if (result.success) {
+                    if (bundleMediaOnSave)
+                        markLoadedClipsNeedsFileSave(*this);
                     if (activeProjectTempDir_)
                         retiredProjectTempDirs_.push_back(std::move(activeProjectTempDir_));
                     for (auto& cb : projectLoaded)
@@ -3926,7 +3930,7 @@ void uapmd_app::AppModel::loadProjectFromResolvedPath(
     loadProject(extract.projectFile,
         [this, stageHolder, callback = std::move(callback)](ProjectResult result) mutable {
             if (result.success) {
-                markLoadedArchiveClipsNeedsFileSave(*this);
+                markLoadedClipsNeedsFileSave(*this);
                 if (activeProjectTempDir_)
                     retiredProjectTempDirs_.push_back(std::move(activeProjectTempDir_));
                 activeProjectTempDir_ = std::move(*stageHolder);
@@ -4070,6 +4074,10 @@ void uapmd_app::AppModel::loadProject(const std::filesystem::path& projectFile, 
         callback({false, "Wait for plugin reload to finish before loading a project"});
         return;
     }
+    if (sequencer_.engine()->timeline().hasActiveProjectIO()) {
+        callback({false, "Wait for the current project operation before loading a project"});
+        return;
+    }
     // Validate before replacing the current project: tearDownProjectInstances()
     // is destructive, while TimelineFacade::loadProject() otherwise performs
     // this validation internally before touching the existing timeline.
@@ -4096,6 +4104,10 @@ void uapmd_app::AppModel::loadProject(const std::filesystem::path& projectFile, 
 void uapmd_app::AppModel::newProject(std::function<void(ProjectResult)> callback) {
     if (isReloadingPlugins()) {
         callback({false, "Wait for plugin reload to finish before starting a new project"});
+        return;
+    }
+    if (sequencer_.engine()->timeline().hasActiveProjectIO()) {
+        callback({false, "Wait for the current project operation before starting a new project"});
         return;
     }
     tearDownProjectInstances();

@@ -329,6 +329,7 @@ namespace uapmd::sequencer_detail {
         const std::string& clipContextLabel,
         bool includeTimelineMeta,
         size_t& midiExportCounter,
+        const TimelineFacade::ProjectAudioSavePath& recoveryAudioPath,
         std::string& error) {
         auto projectClip = UapmdProjectClipData::create();
         projectClip->referenceId(clip.referenceId);
@@ -368,7 +369,11 @@ namespace uapmd::sequencer_detail {
                 clipPath = std::filesystem::absolute(clipPath);
             }
         } else {
-            if (clip.needsFileSave) {
+            if (recoveryAudioPath && !clipPath.empty()) {
+                clipPath = recoveryAudioPath(clipPath, error);
+                if (clipPath.empty())
+                    return false;
+            } else if (clip.needsFileSave) {
                 if (!clipPath.empty()) {
                     auto sourcePath = std::filesystem::absolute(clipPath);
                     if (!std::filesystem::exists(sourcePath)) {
@@ -402,8 +407,13 @@ namespace uapmd::sequencer_detail {
             }
         }
 
-        if (!clipPath.empty() && !projectDir.empty())
-            clipPath = makeRelativePath(projectDir, clipPath);
+        if (!clipPath.empty() && !projectDir.empty()) {
+            // Recovery generations share a sibling media directory.
+            if (recoveryAudioPath && clip.clipType == ClipType::Audio)
+                clipPath = clipPath.lexically_relative(projectDir);
+            else
+                clipPath = makeRelativePath(projectDir, clipPath);
+        }
 
         projectClip->file(clipPath);
         serializedClipLookup[clip.referenceId] = projectClip.get();

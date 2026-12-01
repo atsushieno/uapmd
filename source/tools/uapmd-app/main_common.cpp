@@ -395,15 +395,11 @@ int runMainLoop(int argc, char** argv) {
         mainWindow.applySystemUiScale(suggestedUiScale);
     }
 
-    // Restore before starting audio; loading reinstantiates the project plugins.
 #if defined(__ANDROID__)
-    AndroidSessionPersistence sessionPersistence;
-    sessionPersistence.restore([] {
-        AppModel::instance().setAudioEngineEnabled(true);
-    });
-#else
-    uapmd_app::AppModel::instance().setAudioEngineEnabled(true);
+    AndroidSessionPersistence sessionPersistence(AppModel::instance());
+    mainWindow.setAutosave(sessionPersistence);
 #endif
+    uapmd_app::AppModel::instance().setAudioEngineEnabled(true);
 
     // Main loop
     ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
@@ -485,6 +481,10 @@ int runMainLoop(int argc, char** argv) {
 
         // Update (handles dialogs)
         mainWindow.update();
+#if defined(__ANDROID__)
+        if (!done && mainWindow.isOpen())
+            sessionPersistence.tick();
+#endif
 
         ImVec2 pendingWindowSize;
         if (mainWindow.consumePendingWindowResize(pendingWindowSize)) {
@@ -562,7 +562,7 @@ int runMainLoop(int argc, char** argv) {
     }
 
 #if defined(__ANDROID__)
-    sessionPersistence.save();
+    sessionPersistence.flush();
     sessionPersistence.stop();
 #endif
 

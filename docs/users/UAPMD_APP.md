@@ -91,7 +91,7 @@ undo/redo history. On Android, use it to recover from a stopped plugin service.
   "History operation in progress..." note appears while one is still running.
   The keyboard shortcuts work anywhere outside a text field:
   `Ctrl+Z` / `Cmd+Z` to undo, `Ctrl+Shift+Z` / `Cmd+Shift+Z` or `Ctrl+Y` to redo.
-- **Device Settings**, **UAPMD Addins**, **Scripting**, and **MCP Settings** -- toggles
+- **Device Settings**, **UAPMD Addins**, **Scripting**, and **App Settings** -- toggles
   for the four floating panels described later in this document. A check mark shows which of
   them are open.
 - **Application commands contributed by addins**, below the separator: **JSFX Settings**
@@ -660,10 +660,10 @@ first regardless of its path and order.
 
 ### MCP
 
-![MCP Settings](../images/uapmd-app-guide-mcp-settings.png)
+![MCP connection controls](../images/uapmd-app-guide-mcp-settings.png)
 
-`System` -> `MCP Settings` exposes the app as an MCP server, so an agent can inspect and
-edit the project.
+Open **System → App Settings** to configure MCP access for agents that inspect and edit the
+project.
 
 - **Server** mode listens on a port on `127.0.0.1` -- desktop only.
 - **Client** mode connects out to a relay over WebSocket, with an optional auto-reconnect. This

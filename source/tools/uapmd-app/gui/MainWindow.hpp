@@ -43,6 +43,10 @@
 struct SDL_Window;
 struct GLFWwindow;
 
+#if defined(__ANDROID__)
+namespace uapmd_app { class AndroidSessionPersistence; }
+#endif
+
 namespace uapmd_app_gui {
 
 #if defined(__ANDROID__)
@@ -66,12 +70,21 @@ class MainWindow {
         enum class PostSaveAction {
             None,
             Close,
-            NewProject
+            NewProject,
+#if defined(__ANDROID__)
+            LoadFromAutosave
+#endif
         };
         PostSaveAction postSaveAction_ = PostSaveAction::None;
         bool showUnsavedProjectDialog_ = false;
         bool showNewProjectDialog_ = false;
         bool noConfirmOnQuit_ = false;
+#if defined(__ANDROID__)
+        uapmd_app::AndroidSessionPersistence* autosave_{};
+        bool confirm_autosave_load_{};
+        bool loading_autosave_{};
+        std::string autosave_load_error_;
+#endif
 
         // Device settings
         bool showDeviceSettingsWindow_ = false;
@@ -80,9 +93,11 @@ class MainWindow {
         std::string midi_input_port_id_;
         std::string midi_output_port_id_;
 
+#if defined(UAPMD_HAS_MCP_SERVER) || defined(__ANDROID__)
+        bool show_app_settings_ = false;
+#endif
 #ifdef UAPMD_HAS_MCP_SERVER
         std::unique_ptr<uapmd_app::McpServer> mcpServer_;
-        bool showMcpSettings_ = false;
         // 0 = Server (desktop only), 1 = Client
         int  mcpMode_          = UAPMD_MCP_DEFAULT_MODE;
         int  mcpPort_          = 37373;
@@ -180,6 +195,9 @@ class MainWindow {
 
     public:
         explicit MainWindow(GuiDefaults defaults = {});
+#if defined(__ANDROID__)
+        void setAutosave(uapmd_app::AndroidSessionPersistence& autosave) { autosave_ = &autosave; }
+#endif
         void render(void* window);  // Generic window pointer
 #if defined(__ANDROID__)
         void syncAndroidPluginEditors();
@@ -232,6 +250,12 @@ class MainWindow {
         // Sequence Editor helpers
         void handleSaveProject();
         void handleLoadProject();
+#if defined(__ANDROID__)
+        void handleLoadAutosave();
+        void startLoadAutosave();
+        void cancelLoadAutosave();
+        void renderLoadAutosaveDialog();
+#endif
         // Confirms first when there is anything to lose; startNewProject()
         // is the answer to that confirmation and replaces unconditionally.
         void handleNewProject();
@@ -240,6 +264,9 @@ class MainWindow {
         void handleRedo();
         void renderCommandMenuItems(const uapmd_addin::CommandRegistry& registry);
 
+#if defined(UAPMD_HAS_MCP_SERVER) || defined(__ANDROID__)
+        void renderAppSettingsWindow();
+#endif
         void renderDeviceSettingsWindow();
         void renderTimeStatus();
         void applyUiScale(float scale);

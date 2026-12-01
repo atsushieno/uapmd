@@ -47,6 +47,7 @@ namespace uapmd::sequencer_detail {
         const std::string& clipContextLabel,
         bool includeTimelineMeta,
         size_t& midiExportCounter,
+        const TimelineFacade::ProjectAudioSavePath& recoveryAudioPath,
         std::string& error);
 
     class FilesystemProjectSerializationWriteContext final : public ProjectSerializationWriteContext {

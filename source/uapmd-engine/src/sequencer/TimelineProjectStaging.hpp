@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,7 @@ namespace uapmd::timeline_detail {
         std::vector<PendingProjectGraphSave> pending_graphs;
         size_t next_pending_state{0};
         uint64_t history_state_id{0};
+        std::optional<ProjectRevision> recovery_revision;
         bool emit_document_event{true};
         bool mark_history_saved{true};
         TimelineFacade::ProjectSaveCallback callback;

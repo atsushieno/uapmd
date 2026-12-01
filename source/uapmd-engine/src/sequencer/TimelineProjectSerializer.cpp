@@ -97,6 +97,8 @@ namespace uapmd::timeline_detail {
         operation->emit_document_event = options.emitDocumentEvent;
         operation->mark_history_saved = options.markHistorySaved;
         operation->history_state_id = facade_.commands().history().state().currentStateId;
+        if (options.recovery_audio_path)
+            operation->recovery_revision = facade_.projectDocumentEvents().currentRevision();
         operation->callback = std::move(callback);
 
         // Reports exactly once, from whichever asynchronous branch finishes
@@ -221,6 +223,7 @@ namespace uapmd::timeline_detail {
                         std::format("Clip {} on track {}", clip.clipId, trackIndex),
                         false,
                         build.midiExportCounter,
+                        options.recovery_audio_path,
                         error))
                     return false;
             }
@@ -306,6 +309,7 @@ namespace uapmd::timeline_detail {
                         "Master clip",
                         true,
                         build.midiExportCounter,
+                        {},
                         error))
                     return false;
             }
@@ -353,14 +357,24 @@ namespace uapmd::timeline_detail {
     void TimelineProjectSerializer::runPendingPluginStateCaptures(
         std::shared_ptr<PendingProjectSaveContext> operation,
         ProjectSaveCompletion complete) {
+        if (operation->recovery_revision) {
+            const auto history = facade_.commands().history().state();
+            // Queued captures contain references to live plug-ins and tracks.
+            // An edit may have replaced them while a plug-in was responding.
+            if (*operation->recovery_revision != facade_.projectDocumentEvents().currentRevision()
+                || history.currentStateId != operation->history_state_id || history.busy
+                || history.compoundOpen || history.gestureOpen || facade_.hasPendingPluginMutations()) {
+                complete({false, "Project changed while capturing autosave state"});
+                return;
+            }
+        }
         if (operation->next_pending_state >= operation->pending_states.size()) {
             writeSerializedProject(operation, complete);
             return;
         }
 
         const auto& pending = operation->pending_states[operation->next_pending_state];
-        auto captured = [this, operation, complete](
-                std::vector<uint8_t> state, std::string error, void*) {
+        auto storeState = [this, operation, complete](std::vector<uint8_t> state, std::string error) {
             const auto& pending = operation->pending_states[operation->next_pending_state];
             if (!error.empty()) {
                 complete({false, std::format(
@@ -381,6 +395,17 @@ namespace uapmd::timeline_detail {
                 pending.set_state_file(relativePath);
             ++operation->next_pending_state;
             runPendingPluginStateCaptures(operation, complete);
+        };
+        auto captured = [operation, storeState = std::move(storeState)](
+                std::vector<uint8_t> state, std::string error, void*) {
+            if (operation->recovery_revision && !remidy::EventLoop::runningOnMainThread()) {
+                remidy::EventLoop::enqueueTaskOnMainThread(
+                    [storeState, state = std::move(state), error = std::move(error)]() mutable {
+                        storeState(std::move(state), std::move(error));
+                    });
+                return;
+            }
+            storeState(std::move(state), std::move(error));
         };
         pending.instance->requestState(StateContextType::Project, false, nullptr, std::move(captured));
     }
@@ -583,6 +608,10 @@ namespace uapmd::timeline_detail {
     // flight is holding on to, so neither may be running.
     bool TimelineProjectSerializer::canReplaceDocument(
         std::string_view action, std::string& error) const {
+        if (facade_.hasActiveProjectIO()) {
+            error = "Wait for the current project operation before " + std::string(action);
+            return false;
+        }
         if (engine_.isReloadingPlugins()) {
             error = "Wait for plugin reload to finish before " + std::string(action);
             return false;

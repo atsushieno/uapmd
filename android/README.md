@@ -108,23 +108,24 @@ The trimmed clip retains its 0.5-second source offset and 2-second duration.
 
 ## Working-session recovery
 
-The Android app saves a private `android-session.uapmdz` in its files directory
-when SDL reports `SDL_EVENT_WILL_ENTER_BACKGROUND`, and also on normal exit.
-The lifecycle watcher runs on the model thread before SDL suspends it, draining
-queued plugin-state callbacks for up to three seconds. A plugin that takes longer
-can finish its pending save on resume; until then, the previous snapshot remains.
-The archive includes copied media, empty tracks, plugin states, and project
-extensions. It is committed by renaming a completed temporary archive, so a failed
-or interrupted write leaves the previous recovery snapshot intact.
+Android starts with an empty project. Use **Project → Load from autosave** to
+recover the last checkpoint. The command can also open the legacy private
+`android-session.uapmdz` when no unpacked checkpoint is available.
 
-Startup restores the snapshot before enabling audio. An ordinary resume keeps the
-live project. Recovery saves leave the user's saved-history state unchanged;
-restored projects are marked unsaved. A failed restore is logged and its snapshot
-is preserved until an explicit New/Open succeeds. Undo history and editor window
-state are not part of the project archive.
+**System → App Settings → Autosave (seconds, or 0)** defaults to 30 seconds and persists
+across launches. With a positive interval, the app checkpoints edits periodically
+and attempts a final checkpoint on backgrounding or normal exit. Snapshots wait
+until recording stops. Set the interval to `0` to disable automatic writes while
+keeping the existing checkpoint available for recovery. Autosaving keeps the
+project's regular Save and Discard behavior.
 
-To check on a device, create an unsaved project with MIDI, audio, and a plugin;
-background and resume it, then background it again, kill the background process,
-and relaunch. Check the clips, mixer/plugin state, and empty tracks, including
-media originally loaded from an archive. Repeat after New/Open to ensure recovery
-uses the current project. Logcat reports session save and restore outcomes.
+Snapshots in the private `uapmd-autosave` directory contain a full project
+document, MIDI files, plug-in state, and extensions. Unchanged audio sources are
+reused across checkpoints. The app switches to a new checkpoint after all files
+have been written, so interrupting a save leaves the previous checkpoint usable.
+
+To check on a device, edit a project with MIDI, audio, and a plug-in. Wait for a
+checkpoint, then make a mixer or trim edit and wait for another. Logcat should
+report zero audio sources copied on the second checkpoint. Background the app,
+kill it, and relaunch. Check that the app opens an empty project, then restore
+the checkpoint from the Project menu and verify the clips and plug-in state.

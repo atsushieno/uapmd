@@ -213,6 +213,7 @@ namespace uapmd_app {
         std::shared_ptr<PluginStateChangeDispatch> plugin_state_change_dispatch_{
             std::make_shared<PluginStateChangeDispatch>()};
         remidy::EventListenerId plugin_state_change_listener_id_{0};
+        std::atomic<uint64_t> plugin_state_revision_{0};
         bool project_load_in_progress_{false};
         std::unique_ptr<ScopedTempDir> activeProjectTempDir_;
         std::vector<std::unique_ptr<ScopedTempDir>> retiredProjectTempDirs_;
@@ -675,7 +676,10 @@ namespace uapmd_app {
         // asks nothing and always replaces.
         void newProject(std::function<void(ProjectResult)> callback);
         void saveProjectToDocument(uapmd::DocumentHandle handle, uapmd::IDocumentProvider::WriteCallback callback);
-        void loadProjectFromResolvedPath(const std::filesystem::path& file, std::function<void(ProjectResult)> callback);
+        // Private recovery documents own their media; a subsequent user save must bundle it.
+        void loadProjectFromResolvedPath(const std::filesystem::path& file, std::function<void(ProjectResult)> callback,
+                                         bool bundleMediaOnSave = false);
+        uint64_t pluginStateRevision() const { return plugin_state_revision_.load(std::memory_order_relaxed); }
         // Loads the project behind a document picked from documentProvider(), as the GUI's
         // Load Project does: resolves the handle, keeps the audio engine off for the load
         // and turns it back on afterwards if it was on.

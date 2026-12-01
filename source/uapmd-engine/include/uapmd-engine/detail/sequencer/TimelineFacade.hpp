@@ -248,6 +248,10 @@ public:
         bool success{false};
         std::string error;
     };
+    // Maps an audio source to its path in recovery storage. The caller must
+    // make every returned file durable before publishing the saved project.
+    using ProjectAudioSavePath = std::function<std::filesystem::path(
+        const std::filesystem::path&, std::string& error)>;
     struct ProjectSaveOptions {
         std::vector<int32_t> excludedTrackIndexes;
         // Internal snapshots (for example track-freeze renders) must not look like
@@ -260,6 +264,7 @@ public:
         // Recovery snapshots must survive removal of temporary/imported media.
         bool copy_media_files{false};
         bool preserve_empty_tracks{false};
+        ProjectAudioSavePath recovery_audio_path;
     };
     using ProjectSaveCallback = std::function<void(ProjectResult)>;
     using ProjectLoadCallback = std::function<void(ProjectResult)>;
