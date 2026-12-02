@@ -203,6 +203,10 @@ int64_t _wclapStateStreamWrite(void *ctx, Pointer<const wclap_ostream> stream, P
 }
 
 // ── Per-slot state ─────────────────────────────────────────────────────────
+
+// The largest block a plugin can be set up for: uapmd::kAudioBlockCapacityInFrames, which
+// the engine passes as the maximum buffer size to every plugin it configures.
+static constexpr uint32_t kMaxBlockFrames = 8192;
 // One SlotState is created by _wclapPluginSetup and destroyed by
 // _wclapPluginDestroy. All uint32_t members are byte-offsets into the
 // *plugin* WASM linear memory; localOut* are in *host* WASM heap memory.
@@ -269,10 +273,10 @@ struct SlotState {
     std::vector<uint8_t> ui_outgoing_message{};
     std::deque<std::vector<uint8_t>> ui_outgoing_messages{};
     std::array<char, 8192> ui_incoming_buffer{};
-    float localInL[2048]{};
-    float localInR[2048]{};
-    float localOutL[2048]{};
-    float localOutR[2048]{};
+    float localInL[kMaxBlockFrames]{};
+    float localInR[kMaxBlockFrames]{};
+    float localOutL[kMaxBlockFrames]{};
+    float localOutR[kMaxBlockFrames]{};
     uint32_t last_param_write_index = 0;
     double last_param_write_value = 0.0;
     std::string selected_plugin_id{};
@@ -1209,7 +1213,7 @@ extern "C" __attribute__((export_name("_wclapPluginSetup")))
 int32_t _wclapPluginSetup(Instance *inst,
                           double sampleRate, int32_t minBuf, int32_t maxBuf)
 {
-    if (!inst || maxBuf <= 0 || maxBuf > 2048) return 0;
+    if (!inst || maxBuf <= 0 || static_cast<uint32_t>(maxBuf) > kMaxBlockFrames) return 0;
     auto maxF = static_cast<uint32_t>(maxBuf);
     auto *state = new SlotState{};
     state->owner_inst = inst;
@@ -1731,20 +1735,16 @@ int32_t _wclapPluginProcess(Instance *inst, int32_t frames) {
                 reinterpret_cast<uint8_t *>(&fc), 4);
     state->steady_time += f;
 
+    // A plugin reads and writes only frames_count frames, so only those are transferred.
+    // maxFrames is the engine's block capacity (8192), far above the quantum this runs at,
+    // and clearing whole buffers on every call would cost as much as the processing.
     writePlugin(inst, state->in_data_ptr, state->localInL, f);
     writePlugin(inst, state->in_data_ptr + state->maxFrames * 4, state->localInR, f);
-    if (f < state->maxFrames) {
-        std::vector<float> zeros((state->maxFrames - f) * 2, 0.0f);
-        writePlugin(inst, state->in_data_ptr + f * 4, zeros.data(), state->maxFrames - f);
-        writePlugin(inst,
-                    state->in_data_ptr + state->maxFrames * 4 + f * 4,
-                    zeros.data() + (state->maxFrames - f),
-                    state->maxFrames - f);
-    }
 
-    // Zero output buffer in plugin memory before calling process().
-    std::vector<float> zeros(state->maxFrames * 2, 0.0f);
-    writePlugin(inst, state->out_data_ptr, zeros.data(), state->maxFrames * 2);
+    // Zero the output frames in plugin memory before calling process().
+    std::vector<float> zeros(f, 0.0f);
+    writePlugin(inst, state->out_data_ptr, zeros.data(), f);
+    writePlugin(inst, state->out_data_ptr + state->maxFrames * 4, zeros.data(), f);
 
     auto plugPtr = Pointer<const wclap_plugin>{state->plugin_ptr};
     auto plugVal = inst->get(plugPtr);
@@ -1761,9 +1761,9 @@ int32_t _wclapPluginProcess(Instance *inst, int32_t frames) {
                state->localOutL, f);
     readPlugin(inst, state->out_data_ptr + state->maxFrames * 4,
                state->localOutR, f);
-    if (f < 2048) {
-        std::memset(state->localOutL + f, 0, (2048 - f) * sizeof(float));
-        std::memset(state->localOutR + f, 0, (2048 - f) * sizeof(float));
+    if (f < kMaxBlockFrames) {
+        std::memset(state->localOutL + f, 0, (kMaxBlockFrames - f) * sizeof(float));
+        std::memset(state->localOutR + f, 0, (kMaxBlockFrames - f) * sizeof(float));
     }
 
     return static_cast<int32_t>(status);
