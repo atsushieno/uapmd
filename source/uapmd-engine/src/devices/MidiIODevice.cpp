@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include <remidy/detail/common.hpp>
+#include <remidy/remidy.hpp>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -184,11 +184,8 @@ class LibreMidiOutputPort final : public MidiIOFeature {
     std::unique_ptr<libremidi::midi_out> midi_out_;
 
 public:
-    explicit LibreMidiOutputPort(const libremidi::output_port& port) {
-        midi_out_ = std::make_unique<libremidi::midi_out>(libremidi::output_configuration{}, port.api);
-        if (auto error = midi_out_->open_port(port); error.is_set())
-            throw std::runtime_error("Failed to open MIDI output port");
-    }
+    explicit LibreMidiOutputPort(std::unique_ptr<libremidi::midi_out> midiOut)
+        : midi_out_(std::move(midiOut)) {}
 
     ~LibreMidiOutputPort() override {
         if (midi_out_)
@@ -295,8 +292,24 @@ std::shared_ptr<MidiIOFeature> uapmd::openLibreMidiInputPort(const std::string& 
 
 std::shared_ptr<MidiIOFeature> uapmd::openLibreMidiOutputPort(const std::string& requestedPortId) {
     auto observer = makeObserver();
-    for (const auto& port : observer.get_output_ports())
-        if (portId(port) == requestedPortId)
-            return std::make_shared<LibreMidiOutputPort>(port);
+    for (auto& port : observer.get_output_ports()) {
+        if (portId(port) != requestedPortId)
+            continue;
+
+        // libremidi's AMidi observer leaves output ports tagged UNSPECIFIED.
+        // Match the enumerated ID first, then supply the API required by open_port().
+        if (port.api == libremidi::API::UNSPECIFIED && observer.get_current_api() == libremidi::API::ANDROID_AMIDI)
+            port.api = libremidi::API::ANDROID_AMIDI;
+
+        auto midiOut = std::make_unique<libremidi::midi_out>(libremidi::output_configuration{}, port.api);
+        if (auto error = midiOut->open_port(port); error.is_set()) {
+            const auto message = error.message();
+            remidy::Logger::global()->logError("Failed to open MIDI output port %s: %.*s",
+                                              displayName(port).c_str(),
+                                              static_cast<int>(message.size()), message.data());
+            return nullptr;
+        }
+        return std::make_shared<LibreMidiOutputPort>(std::move(midiOut));
+    }
     return nullptr;
 }
