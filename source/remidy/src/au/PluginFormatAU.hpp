@@ -294,6 +294,7 @@ namespace remidy {
         StatusCode process(AudioProcessContext &process) override;
         StatusCode startProcessing() override;
         void setAudioProcessingMode(AudioProcessingMode mode) override;
+        bool requiresRealTimeProcessing() const override { return false; }
         StatusCode stopProcessing() override;
 
         PluginParameterSupport* parameters() override {
@@ -588,6 +589,7 @@ namespace remidy {
         StatusCode process(AudioProcessContext &process) override;
         StatusCode startProcessing() override;
         void setAudioProcessingMode(AudioProcessingMode mode) override;
+        bool requiresRealTimeProcessing() const override { return false; }
         StatusCode stopProcessing() override;
 
         AUVersion auVersion();

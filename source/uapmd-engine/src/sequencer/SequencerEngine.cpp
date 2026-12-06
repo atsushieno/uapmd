@@ -22,6 +22,7 @@
 #include "TrackRoutingManager.hpp"
 #include "AudioWorkers.hpp"
 #include "AudioPerformanceCounter.hpp"
+#include "RenderBlockPacing.hpp"
 #include "ScopedPluginProcessingMode.hpp"
 #include "PluginReloadGraph.hpp"
 #include "TimelineHistoryValues.hpp"
@@ -236,6 +237,11 @@ namespace uapmd {
         // engine's input/output analysis APIs.
         std::unique_ptr<webaudio_compat::AnalyserNode> input_analyser_;
         webaudio_compat::AnalyserNode* output_analyser_{nullptr}; // owned by master_track_ graph
+#ifdef __EMSCRIPTEN__
+        // The AudioWorklet finishes the mix after the master graph (WebCLAP, soft clip), so the web reports its output instead.
+        std::unique_ptr<webaudio_compat::AnalyserNode> web_output_analyser_;
+        std::unique_ptr<AudioProcessContext> web_output_analysis_context_;
+#endif
 
         static_assert(std::atomic<uint32_t>::is_always_lock_free);
         static_assert(std::atomic<bool>::is_always_lock_free);
@@ -283,7 +289,8 @@ namespace uapmd {
             std::vector<std::pair<int32_t, std::vector<uint8_t>>>
                 plugin_states;
             std::unique_ptr<ScopedPluginProcessingMode> plugin_processing_mode;
-            std::vector<uint32_t> offline_bus_latencies;
+            std::optional<RenderBlockPacing> pacing;
+            std::vector<uint32_t> render_bus_latencies;
             std::vector<const float*> sink_channels;
             std::vector<float> silent_channel;
         };
@@ -421,6 +428,7 @@ namespace uapmd {
         const std::vector<ClipMarker>& masterTrackMarkers() const override;
         void setMasterTrackMarkers(std::vector<ClipMarker> markers) override;
         size_t umpBufferSizeInBytes() const override { return ump_buffer_size_in_ints; }
+        size_t audioBufferSizeInFrames() const override { return audio_buffer_size_in_frames; }
         uint32_t trackLatencyInSamples(uapmd_track_index_t trackIndex) override;
         uint32_t masterTrackLatencyInSamples() override;
         uint32_t trackRenderLeadInSamples(uapmd_track_index_t trackIndex) override;
@@ -825,8 +833,13 @@ namespace uapmd {
                 output_analyser_ = dynamic_cast<webaudio_compat::AnalyserNode*>(
                     master_track_->graph().getNode(outputAnalyserDescriptor.node_id));
         }
+#ifdef __EMSCRIPTEN__
+        web_output_analyser_ = webaudio_compat::createAnalyserNode({.node_id = "engine-web-output-analyser"});
+        web_output_analysis_context_ = std::make_unique<AudioProcessContext>(sequence.masterContext(), ump_buffer_size_in_ints);
+        web_output_analysis_context_->configureMainBus(kWebAudioChannels, kWebAudioChannels, audio_buffer_size_in_frames);
+#endif
         master_track_context_ = std::make_unique<AudioProcessContext>(sequence.masterContext(), ump_buffer_size_in_ints);
-        mix_bus_context_ = std::make_unique<AudioProcessContext>(sequence.masterContext(), ump_buffer_size_in_ints);
+        mix_bus_context_ =std::make_unique<AudioProcessContext>(sequence.masterContext(), ump_buffer_size_in_ints);
         if (master_track_context_) {
             master_track_context_->configureMainBus(default_output_channels_, default_output_channels_, audio_buffer_size_in_frames);
             applyTrackBusesLayout(master_track_.get(), AudioGraphBusesLayout{
@@ -1260,6 +1273,10 @@ namespace uapmd {
             input_analyser_->reset();
         if (output_analyser_)
             output_analyser_->reset();
+#ifdef __EMSCRIPTEN__
+        if (web_output_analyser_)
+            web_output_analyser_->reset();
+#endif
 
         // Publish quiet only after all host-side output has been discarded.
         tail_process_manager_->resetProcessingState();
@@ -1472,9 +1489,19 @@ namespace uapmd {
         // boundary. Its copied output is not part of the main mix; the normal
         // track routing below owns that output, so discard this tap's buffer.
         if (input_analyser_) {
+            // Output channels without a matching input would otherwise be analysed with the previous block's output.
+            process.clearAudioOutputs();
             input_analyser_->processAudio(process);
             process.clearAudioOutputs();
         }
+#ifdef __EMSCRIPTEN__
+        if (!offline && web_output_analyser_ && web_output_analysis_context_) {
+            auto& analysisContext = *web_output_analysis_context_;
+            analysisContext.frameCount(trackFrameCount);
+            if (readWebAudioFinalOutput(analysisContext))
+                web_output_analyser_->processAudio(analysisContext);
+        }
+#endif
 
         auto& data = sequence;
         bool isPlaybackActive = is_playback_active_.load(std::memory_order_acquire);
@@ -1984,7 +2011,7 @@ namespace uapmd {
             session->render_track = track;
             for (const auto instanceId : track->orderedInstanceIds()) {
                 auto* instance = getPluginInstance(instanceId);
-                if (!instance)
+                if (!instance || instance->bypassed())
                     continue;
                 if (instance->hasUISupport() && instance->isUIVisible())
                     instance->hideUI();
@@ -1994,10 +2021,11 @@ namespace uapmd {
 
             clearTrackProcessingState(settings.trackIndex, false);
             session->plugin_processing_mode = std::make_unique<ScopedPluginProcessingMode>(*this);
-            session->plugin_processing_mode->prepare(track->orderedInstanceIds());
-            session->offline_bus_latencies.reserve(session->result.busChannelCounts.size());
+            if (session->plugin_processing_mode->prepare(track->orderedInstanceIds()))
+                session->pacing.emplace(settings.sampleRate);
+            session->render_bus_latencies.reserve(session->result.busChannelCounts.size());
             for (uint32_t bus = 0; bus < session->result.busChannelCounts.size(); ++bus)
-                session->offline_bus_latencies.push_back(track->graph().outputLatencyInSamples(bus));
+                session->render_bus_latencies.push_back(track->graph().outputLatencyInSamples(bus));
 
             if (settings.include_plugin_tail) {
                 const auto tail = track->tailLengthInSeconds();
@@ -2070,6 +2098,8 @@ namespace uapmd {
                  ++block) {
                 if (block > 0 && std::chrono::steady_clock::now() >= deadline)
                     break;
+                if (session->pacing && std::chrono::steady_clock::now() < session->pacing->nextBlockTime())
+                    break;
                 if (static_cast<size_t>(session->settings.trackIndex) >= tracks_.size() ||
                     tracks_[static_cast<size_t>(session->settings.trackIndex)].get() != session->render_track)
                     throw std::runtime_error("The track being rendered was removed.");
@@ -2087,6 +2117,8 @@ namespace uapmd {
 
                 // Feed only this track's sources with a private transport.
                 // Public seeks reset alignment buffers for the whole project.
+                if (session->pacing)
+                    session->pacing->beginBlock(frames);
                 session->render_timeline_state.playheadPosition.samples = session->current_sample;
                 timeline_->processTracksAudio(
                     *session->device_context, session->render_sequence, &session->render_timeline_state);
@@ -2152,6 +2184,8 @@ namespace uapmd {
             session->current_sample >= session->settings.endSample
             ? OfflineTrackRenderStepState::Complete
             : OfflineTrackRenderStepState::InProgress;
+        if (step.state == OfflineTrackRenderStepState::InProgress && session->pacing)
+            step.nextBlockTime = session->pacing->nextBlockTime();
         return step;
     }
 
@@ -2222,7 +2256,7 @@ namespace uapmd {
                 for (uint32_t bus = 0; bus < result.busChannelCounts.size(); ++bus)
                     result.busLatencyShifts.push_back(
                         static_cast<int64_t>(graph.outputLatencyInSamples(bus)) -
-                        session->offline_bus_latencies[bus]);
+                        session->render_bus_latencies[bus]);
             } catch (const std::exception& exception) {
                 result.errorMessage = exception.what();
             }
@@ -2261,17 +2295,23 @@ namespace uapmd {
             return result;
         }
 
+        const auto shouldCancel = [&] { return callbacks.shouldCancel && callbacks.shouldCancel(); };
         bool canceled = false;
         while (true) {
-            if (callbacks.shouldCancel && callbacks.shouldCancel()) {
+            if (shouldCancel()) {
                 canceled = true;
                 break;
             }
             auto step = renderOfflineTrackStep(64);
             if (callbacks.onProgress)
                 callbacks.onProgress(step.progress);
-            if (step.state == OfflineTrackRenderStepState::InProgress)
+            if (step.state == OfflineTrackRenderStepState::InProgress) {
+                if (step.nextBlockTime && !waitForRenderBlock(*step.nextBlockTime, shouldCancel)) {
+                    canceled = true;
+                    break;
+                }
                 continue;
+            }
             if (step.state == OfflineTrackRenderStepState::Error) {
                 track_freeze_render_session_->result.errorMessage =
                     std::move(step.errorMessage);
@@ -3372,7 +3412,11 @@ namespace uapmd {
     }
 
     webaudio_compat::AnalyserNode* SequencerEngineImpl::outputAnalyser() {
+#ifdef __EMSCRIPTEN__
+        return web_output_analyser_.get();
+#else
         return output_analyser_;
+#endif
     }
 
     // Track routing configuration

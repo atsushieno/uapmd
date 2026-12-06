@@ -48,7 +48,7 @@ void ExporterWindow::render(float uiScale) {
     auto bounds = app.timelineContentBounds();
     auto status = app.getRenderToFileStatus();
 
-    ImGui::TextWrapped("Render the current timeline to a WAV file using offline processing.");
+    ImGui::TextWrapped("Render the current timeline to a WAV file.");
     ImGui::Separator();
 
     ImGui::TextUnformatted("Output");

@@ -448,6 +448,7 @@ namespace remidy {
         ProcessSetup last_process_setup{};
         bool has_process_setup{false};
         AudioProcessingMode processing_mode_{AudioProcessingMode::Realtime};
+        const bool requires_realtime_;
 
         void allocateProcessData(ProcessSetup& setup);
 
@@ -484,7 +485,8 @@ namespace remidy {
             IAudioProcessor* processor,
             IEditController* controller,
             bool isControllerDistinctFromComponent,
-            FUnknown* instance
+            FUnknown* instance,
+            bool requiresRealtime
             );
         ~PluginInstanceVST3() override;
 
@@ -510,6 +512,7 @@ namespace remidy {
         uint32_t latencyInSamples() const override;
         double tailLengthInSeconds() const override;
         void setAudioProcessingMode(AudioProcessingMode mode) override;
+        bool requiresRealTimeProcessing() const override { return requires_realtime_; }
 
         // port helpers
         PluginAudioBuses* audioBuses() override { return audio_buses; }

@@ -110,6 +110,7 @@ namespace uapmd_jsfx {
 
         uapmd_status_t startProcessing() override;
         uapmd_status_t stopProcessing() override;
+        bool requiresRealTimeProcessing() const override { return false; }
         uapmd_status_t processAudio(remidy::AudioProcessContext& process) override;
 
         uint32_t latencyInSamples() const override;

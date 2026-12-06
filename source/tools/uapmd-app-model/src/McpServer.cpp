@@ -12,6 +12,7 @@
 #include <choc/text/choc_JSON.h>
 
 #include <atomic>
+#include <cmath>
 #include <functional>
 #include <future>
 #include <iostream>
@@ -521,6 +522,11 @@ static choc::value::Value buildToolDefinitions()
             "add_plugin_to_track",
             "Add a plugin instance to a track. Returns the instanceId.",
             R"j({"type":"object","required":["trackId","pluginId","format"],"properties":{"trackId":{"type":"string","description":"Track ID from list_tracks"},"pluginId":{"type":"string","description":"Plugin ID from list_plugins"},"format":{"type":"string","description":"VST3, AU, LV2, or CLAP"}}})j"
+        },
+        {
+            "get_plugin_realtime_requirement",
+            "Read the current requiresRealTimeProcessing flag for a loaded plugin instance. Audio Units always return false.",
+            R"j({"type":"object","required":["instanceId"],"properties":{"instanceId":{"type":"integer","minimum":0,"maximum":2147483647,"description":"Runtime plugin instance ID"}}})j"
         },
         {
             "ensure_dag_track_graph",
@@ -1399,6 +1405,26 @@ static choc::value::Value toolGetPresets(const choc::value::Value& args)
     return result;
 }
 
+static choc::value::Value toolGetPluginRealtimeRequirement(const choc::value::Value& args)
+{
+    const auto argument = args.isObject() ? args["instanceId"] : choc::value::ValueView();
+    if (!argument.isInt() && !argument.isFloat())
+        throw std::invalid_argument ("A valid instanceId is required");
+    const auto numericId = argument.get<double>();
+    if (!(numericId >= 0 && numericId <= std::numeric_limits<int32_t>::max() && std::trunc(numericId) == numericId))
+        throw std::invalid_argument ("A valid instanceId is required");
+    const auto instanceId = static_cast<int32_t>(numericId);
+
+    auto* instance = AppModel::instance().sequencer().engine()->getPluginInstance (instanceId);
+    if (!instance)
+        throw std::runtime_error ("Plugin instance not found");
+
+    auto result = choc::value::createObject ("");
+    result.setMember ("instanceId", instanceId);
+    result.setMember ("requiresRealTimeProcessing", instance->requiresRealTimeProcessing());
+    return result;
+}
+
 static choc::value::Value toolLoadPreset(const choc::value::Value& args)
 {
     auto instanceId = getIntArg (args, "instanceId");
@@ -1760,6 +1786,7 @@ struct McpServer::Impl {
             else if (toolName == "stop")                     toolResult = toolStop (args);
             else if (toolName == "jump")                     toolResult = toolJump (args);
             else if (toolName == "get_presets")             toolResult = toolGetPresets (args);
+            else if (toolName == "get_plugin_realtime_requirement") toolResult = toolGetPluginRealtimeRequirement (args);
             else if (toolName == "load_preset")             toolResult = toolLoadPreset (args);
             else if (toolName == "run_script")
             {

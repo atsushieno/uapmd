@@ -102,6 +102,7 @@ namespace uapmd {
         virtual const std::vector<ClipMarker>& masterTrackMarkers() const = 0;
         virtual void setMasterTrackMarkers(std::vector<ClipMarker> markers) = 0;
         virtual size_t umpBufferSizeInBytes() const = 0;
+        virtual size_t audioBufferSizeInFrames() const = 0;
         virtual uint32_t trackLatencyInSamples(uapmd_track_index_t trackIndex) = 0;
         virtual uint32_t masterTrackLatencyInSamples() = 0;
         virtual uint32_t trackRenderLeadInSamples(uapmd_track_index_t trackIndex) = 0;

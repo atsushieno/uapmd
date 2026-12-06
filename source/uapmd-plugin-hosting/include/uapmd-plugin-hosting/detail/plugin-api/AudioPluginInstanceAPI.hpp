@@ -68,9 +68,11 @@ namespace uapmd_plugin_hosting {
         virtual void bypassed(bool value) = 0;
         virtual uapmd_status_t startProcessing() = 0;
         virtual uapmd_status_t stopProcessing() = 0;
+        // Query on the control thread. An offline mode request can reveal a realtime requirement.
+        virtual bool requiresRealTimeProcessing() const = 0;
         // Select while processing is stopped, before startProcessing(). Formats
         // with mode-independent DSP can use the default implementation.
-        // Overrides call the base implementation to publish the requested mode.
+        // Overrides call the base implementation to publish the selected mode.
         virtual void setAudioProcessingMode(AudioProcessingMode mode) { processing_mode_ = mode; }
         AudioProcessingMode audioProcessingMode() const { return processing_mode_; }
         virtual uapmd_status_t processAudio(remidy::AudioProcessContext &process) = 0;

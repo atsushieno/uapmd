@@ -13,6 +13,7 @@
 #include <uapmd-engine/uapmd-engine.hpp>
 
 #include "StopDrainUtilities.hpp"
+#include "RenderBlockPacing.hpp"
 #include "ScopedPluginProcessingMode.hpp"
 
 using namespace uapmd_graph;
@@ -118,7 +119,8 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
         result.errorMessage = "Sample rate must be positive.";
         return result;
     }
-    if (settings.bufferSize == 0) {
+    const auto bufferSize = std::min<size_t>(settings.bufferSize, engine.audioBufferSizeInFrames());
+    if (bufferSize == 0) {
         result.errorMessage = "Buffer size must be greater than zero.";
         return result;
     }
@@ -191,7 +193,8 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
         std::vector<int32_t> renderInstances;
         const auto& tracks = engine.tracks();
         for (size_t index = 0; index < tracks.size(); ++index)
-            if (tracks[index] && engine.frozenTrackManager().runtimeStateForTrack(static_cast<int32_t>(index)) !=
+            if (tracks[index] && !tracks[index]->bypassed() &&
+                engine.frozenTrackManager().runtimeStateForTrack(static_cast<int32_t>(index)) !=
                     FrozenTrackManager::RuntimeState::Frozen) {
                 const auto ids = tracks[index]->orderedInstanceIds();
                 renderInstances.insert(renderInstances.end(), ids.begin(), ids.end());
@@ -200,7 +203,9 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
             const auto ids = master->orderedInstanceIds();
             renderInstances.insert(renderInstances.end(), ids.begin(), ids.end());
         }
-        pluginModes.prepare(renderInstances);
+        std::optional<RenderBlockPacing> pacing;
+        if (pluginModes.prepare(renderInstances))
+            pacing.emplace(settings.sampleRate);
 
         auto finish = [&]() {
             const auto restoreError = pluginModes.restore();
@@ -242,7 +247,7 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
         masterContext.playbackPositionSamples(startSample);
 
         remidy::AudioProcessContext deviceContext(masterContext, settings.umpBufferSize);
-        deviceContext.configureMainBus(settings.outputChannels, settings.outputChannels, settings.bufferSize);
+        deviceContext.configureMainBus(settings.outputChannels, settings.outputChannels, bufferSize);
 
         choc::audio::AudioFileProperties props;
         props.sampleRate = static_cast<double>(settings.sampleRate);
@@ -262,9 +267,10 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
         std::vector<const float*> channelPtrs(settings.outputChannels, nullptr);
         OfflineRenderProgress progress{};
         bool stopRequested = false;
+        const auto shouldCancel = [&] { return callbacks.shouldCancel && callbacks.shouldCancel(); };
 
         while (currentSample < hardStopSample) {
-            if (callbacks.shouldCancel && callbacks.shouldCancel()) {
+            if (pacing ? !waitForRenderBlock(pacing->nextBlockTime(), shouldCancel) : shouldCancel()) {
                 result.canceled = true;
                 break;
             }
@@ -276,7 +282,7 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
 
             const int64_t phaseEndSample = stopRequested ? hardStopSample : contentEndSample;
             const int64_t framesRemaining = phaseEndSample - currentSample;
-            const uint32_t framesToRender = static_cast<uint32_t>(std::min<int64_t>(framesRemaining, settings.bufferSize));
+            const uint32_t framesToRender = static_cast<uint32_t>(std::min<int64_t>(framesRemaining, bufferSize));
             if (framesToRender == 0)
                 break;
 
@@ -292,6 +298,8 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
                     std::memset(in, 0, framesToRender * sizeof(float));
             }
 
+            if (pacing)
+                pacing->beginBlock(framesToRender);
             engine.processAudio(deviceContext);
 
             const bool prerollActive =

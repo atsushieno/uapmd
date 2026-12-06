@@ -14,6 +14,7 @@
 #include <uapmd-plugin-hosting/uapmd-plugin-hosting.hpp>
 
 #include "FrozenTrackAudio.hpp"
+#include "RenderBlockPacing.hpp"
 
 namespace uapmd {
 namespace {
@@ -1089,6 +1090,8 @@ void FrozenTrackManager::renderOnThread(
                 operation->progress = step.progress;
         }
         if (step.state != OfflineTrackRenderStepState::InProgress)
+            break;
+        if (step.nextBlockTime && !waitForRenderBlock(*step.nextBlockTime, [&] { return !operationIsCurrent(*operation); }))
             break;
         // A project edit may be waiting for the step that just ended.
         std::this_thread::yield();

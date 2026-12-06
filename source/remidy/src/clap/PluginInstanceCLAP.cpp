@@ -19,6 +19,11 @@ namespace remidy {
         if (this->host)
             this->host->attachInstance(this);
 
+        if (this->plugin->canUseRender())
+            EventLoop::runTaskOnMainThread([this] {
+                requires_realtime_ = this->plugin->renderHasHardRealtimeRequirement();
+            });
+
         audio_buses = new AudioBuses(this);
         // The input heap also holds SysEx bytes (e.g. MTS tuning messages), so it gets more room than the default.
         events_in = std::make_unique<clap::helpers::EventList>(16384);
@@ -295,12 +300,9 @@ namespace remidy {
             // Plugins without this optional extension use the same DSP in both modes.
             return true;
 
-        if (is_offline_ && plugin->renderHasHardRealtimeRequirement()) {
-            owner->getLogger()->logWarning("%s: plugin requires realtime rendering, cannot switch to offline",
-                                           info()->displayName().c_str());
-            return false;
-        }
-
+        requires_realtime_ = plugin->renderHasHardRealtimeRequirement();
+        if (requires_realtime_)
+            is_offline_ = false;
         auto mode = is_offline_ ? CLAP_RENDER_OFFLINE : CLAP_RENDER_REALTIME;
         if (!plugin->renderSet(mode)) {
             owner->getLogger()->logWarning("%s: failed to set render mode to %s", info()->displayName().c_str(),
@@ -311,7 +313,7 @@ namespace remidy {
     }
 
     void PluginInstanceCLAP::setAudioProcessingMode(AudioProcessingMode mode) {
-        const bool offline = mode == AudioProcessingMode::Offline;
+        const bool offline = mode == AudioProcessingMode::Offline && !requiresRealTimeProcessing();
         if (is_offline_ != offline) {
             is_offline_ = offline;
             processing_mode_changed_ = true;

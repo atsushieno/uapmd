@@ -36,17 +36,36 @@ namespace uapmd {
             }
         }
 
-        void prepare(const std::vector<int32_t>& instanceIds) {
+        // Returns whether this graph must be rendered at wall-clock speed.
+        bool prepare(const std::vector<int32_t>& instanceIds) {
+            using Mode = uapmd_plugin_hosting::AudioProcessingMode;
+            bool realtime = false;
             previous_modes_.reserve(instanceIds.size());
             for (const auto id : instanceIds) {
                 auto* instance = engine_.getPluginInstance(id);
-                if (!instance)
+                if (!instance || instance->bypassed())
                     continue;
                 previous_modes_.emplace_back(id, instance->audioProcessingMode());
+                realtime = realtime || instance->requiresRealTimeProcessing();
             }
-            for (const auto& [id, previousMode] : previous_modes_)
-                if (engine_.setAudioProcessingMode(id, uapmd_plugin_hosting::AudioProcessingMode::Offline) != 0)
-                    throw std::runtime_error("Failed to select offline processing for plugin " + std::to_string(id));
+
+            if (!realtime) {
+                for (const auto& [id, previousMode] : previous_modes_) {
+                    if (engine_.setAudioProcessingMode(id, Mode::Offline) != 0)
+                        throw std::runtime_error("Failed to select offline processing for plugin " + std::to_string(id));
+                    // A CLAP plugin can report a new requirement during the mode change.
+                    const auto* instance = engine_.getPluginInstance(id);
+                    if (instance && instance->requiresRealTimeProcessing()) {
+                        realtime = true;
+                        break;
+                    }
+                }
+            }
+            if (realtime)
+                for (const auto& [id, previousMode] : previous_modes_)
+                    if (engine_.setAudioProcessingMode(id, Mode::Realtime) != 0)
+                        throw std::runtime_error("Failed to select realtime processing for plugin " + std::to_string(id));
+            return realtime;
         }
 
         std::string restore() {

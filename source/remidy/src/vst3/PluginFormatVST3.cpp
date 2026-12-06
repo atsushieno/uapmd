@@ -1,6 +1,7 @@
 
 #include <iostream>
 #include <algorithm>
+#include <string_view>
 
 #include "remidy/remidy.hpp"
 #include "../utils.hpp"
@@ -10,6 +11,22 @@
 using namespace remidy_vst3;
 
 namespace remidy {
+    namespace {
+        std::optional<bool> onlyRealtimeFromSubcategories(std::string_view subcategories) {
+            subcategories = subcategories.substr(0, subcategories.find('\0'));
+            if (subcategories.empty())
+                return std::nullopt;
+            while (true) {
+                const auto separator = subcategories.find('|');
+                if (subcategories.substr(0, separator) == PlugType::kOnlyRealTime)
+                    return true;
+                if (separator == std::string_view::npos)
+                    return false;
+                subcategories.remove_prefix(separator + 1);
+            }
+        }
+    }
+
     // PluginFormatVST3
 
     PluginFormatVST3::Extensibility::Extensibility(PluginFormat &format)
@@ -61,7 +78,9 @@ PluginExtensibility<PluginFormat> *PluginFormatVST3Impl::getExtensibility() {
         std::string name = entry->displayName();
 
         auto bundle = entry->bundlePath();
-        forEachPlugin(bundle, [entry, &ret, tuid, name, &error, this](void *module, IPluginFactory *factory,
+        std::error_code bundlePathError;
+        auto moduleInfoBundle = std::filesystem::absolute(bundle, bundlePathError);
+        forEachPlugin(bundle, [entry, &ret, tuid, name, &error, &moduleInfoBundle, this](void *module, IPluginFactory *factory,
                                                                       PluginClassInfo &info) {
             if (memcmp(info.tuid, tuid, sizeof(TUID)) != 0)
                 return;
@@ -185,8 +204,16 @@ PluginExtensibility<PluginFormat> *PluginFormatVST3Impl::getExtensibility() {
             }
             if (controllerValid) {
                 if (result == kResultOk) {
+                    auto requiresRealtime = info.requires_realtime;
+                    if (!requiresRealtime && !moduleInfoBundle.empty()) {
+                        for (const auto& moduleClass : getModuleInfo(moduleInfoBundle))
+                            if (memcmp(moduleClass.tuid, tuid, sizeof(TUID)) == 0) {
+                                requiresRealtime = moduleClass.requires_realtime;
+                                break;
+                            }
+                    }
                     ret = std::make_unique<PluginInstanceVST3>(this, entry, module, factory, component, processor,
-                                                                    controller, distinctControllerInstance, instance);
+                        controller, distinctControllerInstance, instance, requiresRealtime.value_or(false));
                     return;
                 }
                 error = "Failed to set VST3 component handler";
@@ -423,7 +450,8 @@ PluginExtensibility<PluginFormat> *PluginFormatVST3Impl::getExtensibility() {
                 return;
             }
 
-            // FIXME: we need to retrieve classInfo2, classInfo3, ...
+            FUnknownPtr<IPluginFactory3> factory3(factory);
+            FUnknownPtr<IPluginFactory2> factory2(factory);
             PFactoryInfo fInfo{};
             factory->getFactoryInfo(&fInfo);
             for (int i = 0, n = factory->countClasses(); i < n; i++) {
@@ -435,13 +463,23 @@ PluginExtensibility<PluginFormat> *PluginFormatVST3Impl::getExtensibility() {
                         std::string vendor = std::string{fInfo.vendor}.substr(0, strlen(fInfo.vendor));
                         std::string url = std::string{fInfo.url}.substr(0, strlen(fInfo.url));
                         PluginClassInfo info(vst3Path, vendor, url, name, cls.cid);
+                        PClassInfoW unicodeInfo{};
+                        if (factory3 && factory3->getClassInfoUnicode(i, &unicodeInfo) == kResultOk)
+                            info.requires_realtime = onlyRealtimeFromSubcategories(
+                                {unicodeInfo.subCategories, sizeof(unicodeInfo.subCategories)});
+                        PClassInfo2 extendedInfo{};
+                        if (!info.requires_realtime && factory2 && factory2->getClassInfo2(i, &extendedInfo) == kResultOk)
+                            info.requires_realtime = onlyRealtimeFromSubcategories(
+                                {extendedInfo.subCategories, sizeof(extendedInfo.subCategories)});
                         func(module, factory, info);
                     }
                 } else
                     logger->logError("failed to retrieve class info at %d, in %s", i, vst3Path.c_str());
             }
+        }
+        if (module)
             cleanup(module);
-        } else
+        else
             logger->logError("Could not load the library from bundle: %s", vst3Path.c_str());
 
         std::filesystem::current_path(savedPath);

@@ -68,6 +68,8 @@ namespace remidy_vst3 {
             std::string name = cls.name;
             std::string vendor = cls.vendor;
             auto entry = PluginClassInfo{bundlePath, cls.vendor, factoryInfo.url, cls.name, tuid};
+            entry.requires_realtime = std::ranges::find(cls.subCategories, Steinberg::Vst::PlugType::kOnlyRealTime)
+                != cls.subCategories.end();
             list.emplace_back(std::move(entry));
         };
         return list;

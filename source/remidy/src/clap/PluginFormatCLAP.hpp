@@ -314,6 +314,7 @@ namespace remidy {
         CLAPUmpInputDispatcher ump_input_dispatcher{this};
         std::unique_ptr<RemidyCLAPHost> host{};
         bool is_offline_{false};
+        bool requires_realtime_{false};
         bool processing_mode_changed_{false};
         bool use_double_precision_{false};
         double sample_rate_{48000.0};
@@ -373,6 +374,7 @@ namespace remidy {
         StatusCode configure(ConfigurationRequest& configuration) override;
         StatusCode startProcessing() override;
         void setAudioProcessingMode(AudioProcessingMode mode) override;
+        bool requiresRealTimeProcessing() const override { return requires_realtime_; }
         StatusCode stopProcessing() override;
         StatusCode process(AudioProcessContext &process) override;
         uint32_t latencyInSamples() const override { return cached_latency_samples_.load(std::memory_order_acquire); }

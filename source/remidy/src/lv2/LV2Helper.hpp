@@ -83,8 +83,9 @@ namespace remidy_lv2 {
         LV2_Feature threadSafeRestoreFeature{LV2_STATE__threadSafeRestore, nullptr};
         // cf. https://github.com/x42/lv2vst/pull/1
         LV2_Feature boundedBlockLengthFeature{LV2_BUF_SIZE__boundedBlockLength, nullptr};
+        LV2_Feature isLiveFeature{LV2_CORE__isLive, nullptr};
 
-        LV2_Feature* features[10] {
+        LV2_Feature* features[11] {
             &mapFeature,
             &unmapFeature,
             &logFeature,
@@ -95,6 +96,7 @@ namespace remidy_lv2 {
             &workerFeature,
             &threadSafeRestoreFeature,
             &boundedBlockLengthFeature,
+            &isLiveFeature,
             nullptr
         };
     };

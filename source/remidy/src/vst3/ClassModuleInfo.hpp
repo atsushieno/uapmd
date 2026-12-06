@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <cstring>
+#include <optional>
 #include <pluginterfaces/base/funknown.h>
 
 namespace remidy_vst3 {
@@ -12,6 +13,7 @@ namespace remidy_vst3 {
         std::string url;
         std::string name;
         Steinberg::TUID tuid{};
+        std::optional<bool> requires_realtime;
 
         PluginClassInfo(
             std::filesystem::path& bundlePath,

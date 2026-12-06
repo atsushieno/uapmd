@@ -85,6 +85,8 @@ namespace remidy {
 
         virtual uint32_t latencyInSamples() const = 0;
         virtual double tailLengthInSeconds() const = 0;
+        // Query on the control thread. A backend can discover this during an offline mode request.
+        virtual bool requiresRealTimeProcessing() const = 0;
         virtual void setAudioProcessingMode(AudioProcessingMode mode) = 0;
 
         virtual PluginAudioBuses* audioBuses() = 0;

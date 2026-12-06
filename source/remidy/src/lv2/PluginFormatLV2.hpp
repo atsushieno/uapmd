@@ -359,6 +359,7 @@ namespace remidy {
         int32_t latency_port_index_{-1};
         int32_t free_wheeling_port_index_{-1};
         AudioProcessingMode processing_mode_{AudioProcessingMode::Realtime};
+        bool requires_realtime_{false};
         std::atomic<uint32_t> cached_latency_samples_{0};
         std::atomic<bool> timing_monitor_running_{true};
         std::atomic<bool> timing_change_pending_{false};
@@ -437,6 +438,7 @@ namespace remidy {
 
         StatusCode startProcessing() override;
         void setAudioProcessingMode(AudioProcessingMode mode) override;
+        bool requiresRealTimeProcessing() const override { return requires_realtime_; }
 
         StatusCode stopProcessing() override;
 

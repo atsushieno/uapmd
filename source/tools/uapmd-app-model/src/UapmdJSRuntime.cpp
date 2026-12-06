@@ -491,6 +491,18 @@ void UapmdJSRuntime::registerPluginInstanceAPI()
         return choc::value::createFloat64 (instance ? instance->tailLengthInSeconds() : 0.0);
     });
 
+    impl_->context.registerFunction ("__remidy_instance_requires_realtime_processing", [] (choc::javascript::ArgumentList args) -> choc::value::Value
+    {
+        const auto* argument = args[0];
+        if (!argument || (!argument->isInt() && !argument->isFloat()))
+            return {};
+        const auto instanceId = argument->get<double>();
+        if (!(instanceId >= 0 && instanceId <= std::numeric_limits<int32_t>::max() && std::trunc(instanceId) == instanceId))
+            return {};
+        auto* instance = uapmd_app::AppModel::instance().sequencer().engine()->getPluginInstance (static_cast<int32_t>(instanceId));
+        return instance ? choc::value::createBool (instance->requiresRealTimeProcessing()) : choc::value::Value();
+    });
+
     impl_->context.registerFunction ("__remidy_instance_set_parameter_value", [] (choc::javascript::ArgumentList args) -> choc::value::Value
     {
         auto instanceId = args.get<int32_t> (0, -1);

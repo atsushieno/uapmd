@@ -163,10 +163,19 @@ namespace uapmd_plugin_hosting {
             if (bypassed_ && instance->info() && instance->info()->format() == "WebCLAP")
                 return 0;
 #endif
-            return static_cast<uapmd_status_t>(instance->startProcessing());
+            const auto status = instance->startProcessing();
+            if (status == remidy::StatusCode::OK && requiresRealTimeProcessing())
+                AudioPluginInstanceAPI::setAudioProcessingMode(AudioProcessingMode::Realtime);
+            return static_cast<uapmd_status_t>(status);
+        }
+
+        bool requiresRealTimeProcessing() const override {
+            return instance && instance->requiresRealTimeProcessing();
         }
 
         void setAudioProcessingMode(AudioProcessingMode mode) override {
+            if (requiresRealTimeProcessing())
+                mode = AudioProcessingMode::Realtime;
             if (instance)
                 instance->setAudioProcessingMode(mode == AudioProcessingMode::Offline
                     ? remidy::PluginInstance::AudioProcessingMode::Offline
@@ -395,7 +404,10 @@ namespace uapmd_plugin_hosting {
         remidy::StatusCode configure(remidy::PluginInstance::ConfigurationRequest& configuration) {
             if (!instance)
                 return remidy::StatusCode::ALREADY_INVALID_STATE;
-            return instance->configure(configuration);
+            const auto status = instance->configure(configuration);
+            if (status == remidy::StatusCode::OK && requiresRealTimeProcessing())
+                AudioPluginInstanceAPI::setAudioProcessingMode(AudioProcessingMode::Realtime);
+            return status;
         }
 
         bool hasUISupport() override {

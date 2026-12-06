@@ -535,8 +535,8 @@ Project**, which resets to the launch state after prompting about unsaved change
 
 ![The Render To File window](../images/uapmd-app-guide-render-to-file.png)
 
-**Render To File** renders the timeline to a WAV file using offline processing -- faster than
-real time, and independent of the audio device.
+**Render To File** renders the timeline to a WAV file independently of the audio device.
+It runs as fast as possible unless a plug-in being rendered requires realtime processing.
 
 - **Output** is the target path; `Browse...` opens a file dialog.
 - **Range** is `Entire Project`, `Loop Region`, or `Custom`. The detected project length is shown
@@ -632,6 +632,10 @@ the bundled `Demo`, `PluginState`, and `TestDAG` scripts. The demo script docume
 There is also an object-oriented wrapper (`PluginScanTool`, `sequencer`) imported from
 `remidy-bridge`; both styles work.
 
+`uapmd.instance(instanceId).requiresRealTimeProcessing()` returns the loaded plugin's
+current realtime requirement, or `null` when the instance is missing. The
+`remidy-bridge` plugin wrapper has the same method. Audio Units always return `false`.
+
 `uapmd.audio.reloadAllPlugins()` recreates the current project's plugins under their
 existing instance IDs and preserves unsaved edits and undo/redo history. It returns a
 mutation job. Poll `uapmd.mutations.getJob(jobId)` for its
@@ -683,6 +687,10 @@ latency compensation state, and `run_script` for the JavaScript API above.
 
 Call `reload_all_plugins` with no arguments and poll `get_mutation_job` with the returned
 `jobId` to see when the reload finishes.
+
+Call `get_plugin_realtime_requirement` with `{"instanceId":123}` to read a loaded plugin's
+current requirement. The result contains `instanceId` and the boolean
+`requiresRealTimeProcessing`. A missing instance returns a tool error.
 
 `list_tracks` includes each track's `properties`. Call `get_track_properties` with
 `{"trackId":"track_1"}`, or `set_track_properties` with

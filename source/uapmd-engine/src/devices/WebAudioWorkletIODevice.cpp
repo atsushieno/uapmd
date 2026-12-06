@@ -59,6 +59,22 @@ namespace uapmd {
             sab->track_count.store(std::min(trackCount, kWebAudioMaxTracks), std::memory_order_release);
     }
 
+    bool readWebAudioFinalOutput(AudioProcessContext& context) {
+        auto* sab = g_active_web_audio_sab.load(std::memory_order_acquire);
+        const auto bufferSize = g_active_web_audio_buffer_size.load(std::memory_order_acquire);
+        if (!sab || bufferSize == 0 || bufferSize > kWebAudioMaxQuantum ||
+            context.audioInBusCount() == 0 || context.frameCount() <= 0)
+            return false;
+
+        // The worklet consumed this render before signalling the next one, and the engine rewrites it only after processing.
+        const auto frames = std::min<uint32_t>(static_cast<uint32_t>(context.frameCount()), bufferSize);
+        const auto channels = std::min<uint32_t>(kWebAudioChannels, static_cast<uint32_t>(context.inputChannelCount(0)));
+        for (uint32_t channel = 0; channel < channels; ++channel)
+            if (auto* dst = context.getFloatInBuffer(0, channel))
+                std::memcpy(dst, sab->master_output + channel * bufferSize, frames * sizeof(float));
+        return true;
+    }
+
     extern "C" bool uapmd_webclap_enqueue_shared_ump(uint32_t slot, const uint32_t* words, size_t wordCount) {
         auto* sab = g_active_web_audio_sab.load(std::memory_order_acquire);
         if (!sab || !words || wordCount == 0 || wordCount > 4)

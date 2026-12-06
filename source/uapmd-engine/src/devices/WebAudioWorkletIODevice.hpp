@@ -68,6 +68,8 @@ namespace uapmd {
     // bounded copies made by the sequencer's audio thread.
     void publishWebAudioTrackOutput(uint32_t trackIndex, const AudioProcessContext& context, double gain, float balance, bool audible);
     void publishWebAudioTrackCount(uint32_t trackCount);
+    // Copies the AudioWorklet's finished output of the previous render (post-WebCLAP, post-soft-clip) into the context's main input bus.
+    bool readWebAudioFinalOutput(AudioProcessContext& context);
 
     // ── WebAudioEngineThread ──────────────────────────────────────────────────
     //

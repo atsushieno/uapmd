@@ -61,11 +61,12 @@ int run(int argc, const char* argv[]) {
 
     remidy::EventLoop::initializeOnUIThread();
 
-    std::thread worker([&] {
+    const auto render = [&] {
         // ---- Create engine ----
         auto engine = uapmd::SequencerEngine::create(sampleRate, bufferSize, DEFAULT_UMP_BUFFER_SIZE);
         engine->offlineRendering(true);
         engine->setDefaultChannels(OUTPUT_CHANNELS, OUTPUT_CHANNELS);
+        engine->pluginHost()->reloadPluginCatalogFromCache();
 
         // ---- Load project (blocks until all plugins are instantiated) ----
         std::cerr << "Loading project: " << projectPath << std::endl;
@@ -81,7 +82,6 @@ int run(int argc, const char* argv[]) {
         if (!result.success) {
             std::cerr << "Failed to load project: " << result.error << std::endl;
             exitCode = EXIT_FAILURE;
-            remidy::EventLoop::stop();
             return;
         }
 
@@ -105,7 +105,6 @@ int run(int argc, const char* argv[]) {
         } else if (!bounds.hasContent) {
             std::cerr << "Cannot determine project duration. Use --duration to specify it." << std::endl;
             exitCode = EXIT_FAILURE;
-            remidy::EventLoop::stop();
             return;
         }
 
@@ -128,7 +127,6 @@ int run(int argc, const char* argv[]) {
         if (renderResult.canceled) {
             std::cerr << "Render canceled." << std::endl;
             exitCode = EXIT_FAILURE;
-            remidy::EventLoop::stop();
             return;
         }
 
@@ -140,14 +138,23 @@ int run(int argc, const char* argv[]) {
                 error += " (Try passing --duration when the project has no content bounds.)";
             std::cerr << error << std::endl;
             exitCode = EXIT_FAILURE;
-            remidy::EventLoop::stop();
             return;
         }
 
         std::cerr << "Done. Output written to: "
                   << absolute(std::filesystem::path{outPath})
                   << " (" << renderResult.renderedSeconds << " s)" << std::endl;
+    };
 
+    std::thread worker([&] {
+        try {
+            // Plugin destruction can dispatch main-thread work. Keep the event loop
+            // alive until the render has returned and destroyed its engine.
+            render();
+        } catch (const std::exception& error) {
+            std::cerr << "Rendering failed. " << error.what() << std::endl;
+            exitCode = EXIT_FAILURE;
+        }
         remidy::EventLoop::stop();
     });
 

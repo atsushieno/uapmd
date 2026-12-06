@@ -25,10 +25,12 @@ remidy::PluginInstanceVST3::PluginInstanceVST3(
         IAudioProcessor *processor,
         IEditController *controller,
         bool isControllerDistinctFromComponent,
-        FUnknown *instance
+        FUnknown *instance,
+        bool requiresRealtime
 ) : PluginInstance(info), owner(owner), module(module), factory(factory),
     component(component), processor(processor), controller(controller),
-    isControllerDistinctFromComponent(isControllerDistinctFromComponent), instance(instance) {
+    isControllerDistinctFromComponent(isControllerDistinctFromComponent), instance(instance),
+    requires_realtime_(requiresRealtime) {
     process_data_input_sysex_bytes.reserve(SYSEX_INPUT_BYTES_CAPACITY);
 
     pluginName = info->displayName();
@@ -287,7 +289,7 @@ void remidy::PluginInstanceVST3::allocateProcessData(ProcessSetup& setup) {
 }
 
 void remidy::PluginInstanceVST3::setAudioProcessingMode(AudioProcessingMode mode) {
-    processing_mode_ = mode;
+    processing_mode_ = requiresRealTimeProcessing() ? AudioProcessingMode::Realtime : mode;
 }
 
 remidy::StatusCode remidy::PluginInstanceVST3::startProcessing() {

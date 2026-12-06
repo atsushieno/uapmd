@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -99,6 +100,8 @@ struct OfflineTrackRenderStepResult {
     OfflineTrackRenderStepState state{OfflineTrackRenderStepState::Error};
     OfflineRenderProgress progress;
     std::string errorMessage;
+    // A paced render remains InProgress until this time, even if called early.
+    std::optional<std::chrono::steady_clock::time_point> nextBlockTime;
 };
 
 OfflineRenderResult renderOfflineProject(SequencerEngine& engine,

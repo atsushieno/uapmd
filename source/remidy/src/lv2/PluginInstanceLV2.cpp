@@ -10,6 +10,11 @@ remidy::PluginInstanceLV2::PluginInstanceLV2(PluginCatalogEntry* entry, PluginFo
         PluginInstance(entry), formatImpl(formatImpl), plugin(plugin),
         implContext(formatImpl->worldContext, formatImpl->world, plugin),
         audio_buses(new AudioBuses(this)) {
+    if (plugin) {
+        auto* isLive = lilv_new_uri(implContext.world, LV2_CORE__isLive);
+        requires_realtime_ = lilv_plugin_has_feature(plugin, isLive);
+        lilv_node_free(isLive);
+    }
     if (plugin && lilv_plugin_has_latency(plugin))
         latency_port_index_ = static_cast<int32_t>(lilv_plugin_get_latency_port_index(plugin));
 
@@ -195,7 +200,7 @@ void remidy::PluginInstanceLV2::updateLatencyFromPort(bool notifyChange) {
 }
 
 void remidy::PluginInstanceLV2::setAudioProcessingMode(AudioProcessingMode mode) {
-    processing_mode_ = mode;
+    processing_mode_ = requiresRealTimeProcessing() ? AudioProcessingMode::Realtime : mode;
 }
 
 void remidy::PluginInstanceLV2::updateFreeWheelingPort() {

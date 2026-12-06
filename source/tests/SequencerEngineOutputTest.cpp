@@ -292,6 +292,7 @@ public:
     void outputNrpn(uint64_t message) { output_nrpn_ = message; }
     void onProcess(std::function<void()> callback) { on_process_ = std::move(callback); }
     double tailLengthInSeconds() const override { return 0.0; }
+    bool requiresRealTimeProcessing() const override { return false; }
     bool requiresReplacingProcess() const override { return false; }
     std::vector<uapmd_plugin_hosting::ParameterMetadata> parameterMetadataList() override { return {}; }
     std::vector<uapmd_plugin_hosting::ParameterMetadata> perNoteControllerMetadataList(

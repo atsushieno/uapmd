@@ -135,6 +135,10 @@ export class PluginInstance {
         return __remidy_instance_get_tail_length_in_seconds(this.instanceId);
     }
 
+    requiresRealTimeProcessing() {
+        return __remidy_instance_requires_realtime_processing(this.instanceId) ?? null;
+    }
+
     setParameterValue(id, value) {
         __remidy_instance_set_parameter_value(this.instanceId, id, value);
     }

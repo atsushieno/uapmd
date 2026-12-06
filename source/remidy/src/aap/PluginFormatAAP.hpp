@@ -476,6 +476,7 @@ namespace remidy {
 
         StatusCode startProcessing() override;
         void setAudioProcessingMode(AudioProcessingMode mode) override;
+        bool requiresRealTimeProcessing() const override { return false; }
 
         StatusCode stopProcessing() override;
 
