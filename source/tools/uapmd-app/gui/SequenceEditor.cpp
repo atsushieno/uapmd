@@ -10,6 +10,7 @@
 #include <unordered_set>
 
 #include <imgui.h>
+#include "SharedTheme.hpp"
 #include <imgui_internal.h>
 #include <ImTimeline.h>
 #include "TrackLegendNodeView.hpp"
@@ -137,7 +138,7 @@ void SequenceEditor::renderSnapCombo(const RenderContext& context) {
     // Wide enough for the longest label, so the navigator beside it keeps its room.
     ImGui::SetNextItemWidth(ImGui::CalcTextSize("Free").x + ImGui::GetFrameHeight() +
                             ImGui::GetStyle().FramePadding.x * 2.0f + 4.0f * context.uiScale);
-    ImGui::Combo("##timeline_snap", &snapIndex_, kSnapLabels, kSnapOptionCount);
+    remidy_imgui::metalCombo("##timeline_snap", &snapIndex_, kSnapLabels, kSnapOptionCount);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Snap for moving and resizing clips and the loop region. Hold Alt while dragging to place freely.");
 }
@@ -456,14 +457,14 @@ void SequenceEditor::renderTrackProperties(int32_t trackIndex, SequenceEditorSta
     ImGui::TextUnformatted("Color");
     ImGui::SameLine();
     ImGui::BeginDisabled(!properties.color);
-    if (ImGui::Button("Reset to Default")) {
+    if (remidy_imgui::metalButton("Reset to Default")) {
         properties.color.reset();
         apply();
     }
     ImGui::EndDisabled();
     if (ImGui::BeginPopup("Track Color")) {
         ImGui::ColorPicker3("##Picker", &state.colorDraft.x, ImGuiColorEditFlags_DisplayHex);
-        if (ImGui::Button("Apply")) {
+        if (remidy_imgui::metalButton("Apply")) {
             const auto channel = [](float value) {
                 return static_cast<uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
             };
@@ -473,12 +474,12 @@ void SequenceEditor::renderTrackProperties(int32_t trackIndex, SequenceEditorSta
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel"))
+        if (remidy_imgui::metalButton("Cancel"))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 
-    if (ImGui::Button("Edit Path...")) {
+    if (remidy_imgui::metalButton("Edit Path...")) {
         state.pathDraft.assign(std::max<size_t>(256, properties.path.size() + 1), '\0');
         std::copy(properties.path.begin(), properties.path.end(), state.pathDraft.begin());
         ImGui::OpenPopup("Track Path");
@@ -499,13 +500,13 @@ void SequenceEditor::renderTrackProperties(int32_t trackIndex, SequenceEditorSta
                 data->Buf = buffer.data();
                 return 0;
             }, &state.pathDraft);
-        if (ImGui::Button("Apply") || enter) {
+        if (remidy_imgui::metalButton("Apply") || enter) {
             properties.path = state.pathDraft.data();
             apply();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel"))
+        if (remidy_imgui::metalButton("Cancel"))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -586,7 +587,7 @@ void SequenceEditor::renderWindow(int32_t trackIndex, SequenceEditorState& state
 
         // Action buttons
         if (trackIndex >= 0) {
-            if (ImGui::Button("Add an Empty MIDI2 Clip")) {
+            if (remidy_imgui::metalButton("Add an Empty MIDI2 Clip")) {
                 if (context.addBlankMidiClipAtPosition)
                     context.addBlankMidiClipAtPosition(trackIndex, 0.0);
             }
@@ -604,7 +605,7 @@ void SequenceEditor::renderWindow(int32_t trackIndex, SequenceEditorState& state
                 ImGui::Text("Are you sure?");
                 ImGui::Spacing();
 
-                if (ImGui::Button("Yes, Clear All", ImVec2(120 * context.uiScale, 0))) {
+                if (remidy_imgui::metalButton("Yes, Clear All", ImVec2(120 * context.uiScale, 0))) {
                     if (context.clearAllClips) {
                         context.clearAllClips(trackIndex);
                     }
@@ -613,7 +614,7 @@ void SequenceEditor::renderWindow(int32_t trackIndex, SequenceEditorState& state
 
                 ImGui::SameLine();
 
-                if (ImGui::Button("Cancel", ImVec2(120 * context.uiScale, 0))) {
+                if (remidy_imgui::metalButton("Cancel", ImVec2(120 * context.uiScale, 0))) {
                     ImGui::CloseCurrentPopup();
                 }
 
@@ -1485,7 +1486,7 @@ void SequenceEditor::renderClipRow(int32_t trackIndex, const ClipRow& clip, cons
     // Filename column (Change button first, then filename only)
     ImGui::TableSetColumnIndex(4);
     std::string changeButtonId = std::format("Change##{}", clip.clipId);
-    if (ImGui::Button(changeButtonId.c_str())) {
+    if (remidy_imgui::metalButton(changeButtonId.c_str())) {
         if (context.changeClipFile) {
             context.changeClipFile(trackIndex, clip.clipId);
         }
@@ -1496,7 +1497,7 @@ void SequenceEditor::renderClipRow(int32_t trackIndex, const ClipRow& clip, cons
     // Delete column
     ImGui::TableSetColumnIndex(5);
     std::string deleteId = std::format("Delete##{}",  clip.clipId);
-    if (ImGui::Button(deleteId.c_str())) {
+    if (remidy_imgui::metalButton(deleteId.c_str())) {
         if (context.removeClip) {
             context.removeClip(trackIndex, clip.clipId);
         }
@@ -1525,7 +1526,7 @@ bool SequenceEditor::renderAnchorCombo(int32_t trackIndex, const ClipRow& clip, 
 
     ImGui::SetNextItemWidth(-FLT_MIN);
     std::string comboId = std::format("##AnchorCombo{}", clip.clipId);
-    if (ImGui::BeginCombo(comboId.c_str(), anchorLabel.c_str())) {
+    if (remidy_imgui::metalBeginCombo(comboId.c_str(), anchorLabel.c_str())) {
         // Track anchor option
         bool isTrackAnchor = clip.anchorReferenceId.empty();
         if (UapmdSelectable("Track", isTrackAnchor)) {
@@ -1557,7 +1558,7 @@ bool SequenceEditor::renderOriginCombo(int32_t trackIndex, const ClipRow& clip, 
     bool changed = false;
     ImGui::SetNextItemWidth(-FLT_MIN);
     std::string originComboId = std::format("##OriginCombo{}", clip.clipId);
-    if (ImGui::BeginCombo(originComboId.c_str(), clip.anchorOrigin.c_str())) {
+    if (remidy_imgui::metalBeginCombo(originComboId.c_str(), clip.anchorOrigin.c_str())) {
         bool isStart = (clip.anchorOrigin == "Start");
         if (UapmdSelectable("Start", isStart)) {
             if (context.updateClip) {

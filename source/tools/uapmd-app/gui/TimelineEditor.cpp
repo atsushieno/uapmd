@@ -18,6 +18,7 @@
 #include "PlatformDialogs.hpp"
 
 #include <imgui.h>
+#include "SharedTheme.hpp"
 #include <umppi/umppi.hpp>
 #include <uapmd-data/uapmd-data.hpp>
 
@@ -1301,7 +1302,7 @@ void TimelineEditor::renderTrackList(const SequenceEditor::RenderContext& contex
     const float navRowTopY = ImGui::GetCursorPosY();
     const float navBarStartX = ImGui::GetCursorScreenPos().x + context.legendWidth;
     ImGui::SetCursorPosY(navRowTopY + (kNavigatorHeightPt * context.uiScale - ImGui::GetFrameHeight()) * 0.5f);
-    if (ImGui::Button(timelineViewMode_ == TimelineViewMode::AbsoluteTime ? "View: Seconds" : "View: Beats")) {
+    if (remidy_imgui::metalButton(timelineViewMode_ == TimelineViewMode::AbsoluteTime ? "View: Seconds" : "View: Beats")) {
         timelineViewMode_ = (timelineViewMode_ == TimelineViewMode::AbsoluteTime)
             ? TimelineViewMode::BeatsTicks : TimelineViewMode::AbsoluteTime;
         setTimelineAxisMode();
@@ -1326,7 +1327,7 @@ void TimelineEditor::renderTrackList(const SequenceEditor::RenderContext& contex
 
     ImGui::EndChild();
 
-    if (ImGui::Button(icons::Plus)) {
+    if (remidy_imgui::metalButton(icons::Plus)) {
         appModel.addTrack([](int32_t, std::string error) {
             if (!error.empty())
                 platformError("Add Track Failed", error);
@@ -1336,7 +1337,7 @@ void TimelineEditor::renderTrackList(const SequenceEditor::RenderContext& contex
         ImGui::SetTooltip("Add track");
     if (callbacks_.toggle_mixer) {
         ImGui::SameLine();
-        if (ImGui::Button("Mixer"))
+        if (remidy_imgui::metalButton("Mixer"))
             callbacks_.toggle_mixer();
     }
 }

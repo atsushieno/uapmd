@@ -1,4 +1,5 @@
 #include "AudioEventListEditor.hpp"
+#include "SharedTheme.hpp"
 #include "ContextActions.hpp"
 
 #include <algorithm>
@@ -536,7 +537,7 @@ void AudioEventListEditor::renderWindow(WindowState& state, const RenderContext&
             "Reference points can resolve from this clip, other clips, or master-track markers. Unresolved references are preserved and ignored for rendering.");
         ImGui::Spacing();
 
-        if (ImGui::Button("Reload")) {
+        if (remidy_imgui::metalButton("Reload")) {
             if (context.reloadClip) {
                 state.data = context.reloadClip(state.data.trackIndex, state.data.clipId);
                 populateRows(state);
@@ -545,7 +546,7 @@ void AudioEventListEditor::renderWindow(WindowState& state, const RenderContext&
         }
 
         ImGui::SameLine();
-        if (ImGui::Button("Apply")) {
+        if (remidy_imgui::metalButton("Apply")) {
             EditPayload payload;
             std::string error;
             if (!buildPayload(state.data.trackIndex, state.data.clipId, state.markerRows, state.warpRows, payload, error)) {
@@ -570,7 +571,7 @@ void AudioEventListEditor::renderWindow(WindowState& state, const RenderContext&
         ImGui::Spacing();
 
         if (ImGui::CollapsingHeader("Markers", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (ImGui::Button("Add Marker")) {
+            if (remidy_imgui::metalButton("Add Marker")) {
                 MarkerRow row;
                 copyStringToBuffer(std::format("marker_{}", state.markerRows.size() + 1), row.markerId);
                 state.markerRows.push_back(row);
@@ -608,7 +609,7 @@ void AudioEventListEditor::renderWindow(WindowState& state, const RenderContext&
                             break;
                         }
                     }
-                    if (ImGui::BeginCombo("##marker_reference", previewLabel.c_str())) {
+                    if (remidy_imgui::metalBeginCombo("##marker_reference", previewLabel.c_str())) {
                         for (const auto& option : referenceOptions) {
                             const bool isSelected = markerMatchesOption(row, option, state.data.clipReferenceId);
                             if (UapmdSelectable(option.label.c_str(), isSelected)) {
@@ -650,7 +651,7 @@ void AudioEventListEditor::renderWindow(WindowState& state, const RenderContext&
                     ImGui::InputText("##marker_name", row.name.data(), row.name.size());
 
                     ImGui::TableSetColumnIndex(3);
-                    if (ImGui::Button("Delete"))
+                    if (remidy_imgui::metalButton("Delete"))
                         erase = true;
 
                     ImGui::PopID();
@@ -665,7 +666,7 @@ void AudioEventListEditor::renderWindow(WindowState& state, const RenderContext&
         }
 
         if (!state.data.markerOnly && ImGui::CollapsingHeader("Warps", ImGuiTreeNodeFlags_DefaultOpen)) {
-            if (ImGui::Button("Add Warp")) {
+            if (remidy_imgui::metalButton("Add Warp")) {
                 WarpRow row;
                 row.referenceType = AudioWarpReferenceType::ClipStart;
                 copyStringToBuffer(state.data.clipReferenceId, row.referenceClipId);
@@ -700,7 +701,7 @@ void AudioEventListEditor::renderWindow(WindowState& state, const RenderContext&
                     ImGui::TableSetColumnIndex(0);
                     ImGui::SetNextItemWidth(-FLT_MIN);
                     const std::string previewLabel = referenceSelectorLabel(row, referenceOptions);
-                    if (ImGui::BeginCombo("##warp_reference", previewLabel.c_str())) {
+                    if (remidy_imgui::metalBeginCombo("##warp_reference", previewLabel.c_str())) {
                         const bool isManual = row.referenceType == AudioWarpReferenceType::Manual;
                         if (UapmdSelectable(kManualReferenceSelection, isManual)) {
                             row.referenceType = AudioWarpReferenceType::Manual;
@@ -744,7 +745,7 @@ void AudioEventListEditor::renderWindow(WindowState& state, const RenderContext&
                     ImGui::InputDouble("##warp_ratio", &row.speedRatio, 0.0, 0.0, "%.6f");
 
                     ImGui::TableSetColumnIndex(4);
-                    if (ImGui::Button("Delete"))
+                    if (remidy_imgui::metalButton("Delete"))
                         erase = true;
 
                     ImGui::PopID();

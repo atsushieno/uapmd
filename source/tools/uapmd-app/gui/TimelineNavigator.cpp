@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include <imgui.h>
+#include "SharedTheme.hpp"
 #include <ImTimeline.h>
 
 
@@ -36,7 +37,7 @@ void renderTimelineNavigator(ImTimeline::Timeline& timeline, bool& hasExplicitZo
     // On narrow layouts the controller gives way to the slider instead of drawing over it.
     barStartScreenX = std::max(barStartScreenX, rowStart.x + sliderWidth + style.ItemSpacing.x);
     ImGui::SetNextItemWidth(sliderWidth);
-    if (ImGui::SliderFloat("##Zoom", &pixelsPerUnit,
+    if (remidy_imgui::metalSliderFloat("##Zoom", &pixelsPerUnit,
                            TimelineAxis::kMinScalePerUnit, TimelineAxis::kMaxScalePerUnit, "%.2f",
                            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp)) {
         timeline.SetScale(pixelsPerUnit / framesPerUnit);

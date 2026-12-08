@@ -1,4 +1,5 @@
 #include "PluginList.hpp"
+#include "SharedTheme.hpp"
 #include <algorithm>
 #include <iostream>
 #include <cfloat>
@@ -81,7 +82,7 @@ void PluginList::renderToolbar() {
     ImGui::TextUnformatted("Group by:");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::CalcTextSize("Plugin Format").x + ImGui::GetFrameHeight() * 2.0f);
-    if (ImGui::BeginCombo("##PluginGroupMode", groupModeLabel(groupMode_))) {
+    if (remidy_imgui::metalBeginCombo("##PluginGroupMode", groupModeLabel(groupMode_))) {
         for (auto mode : {GroupMode::None, GroupMode::Format, GroupMode::Developer, GroupMode::Bundle}) {
             bool selected = mode == groupMode_;
             if (ImGui::Selectable(groupModeLabel(mode), selected))
@@ -94,17 +95,17 @@ void PluginList::renderToolbar() {
 
     if (groupMode_ != GroupMode::None) {
         ImGui::SameLine();
-        if (ImGui::Button(groupSortDescending_ ? "Z-A" : "A-Z")) {
+        if (remidy_imgui::metalButton(groupSortDescending_ ? "Z-A" : "A-Z")) {
             groupSortDescending_ = !groupSortDescending_;
             rowsDirty_ = true;
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Toggle sort order by name");
         ImGui::SameLine();
-        if (ImGui::Button("Expand All"))
+        if (remidy_imgui::metalButton("Expand All"))
             expandAllGroups();
         ImGui::SameLine();
-        if (ImGui::Button("Collapse All"))
+        if (remidy_imgui::metalButton("Collapse All"))
             collapseAllGroups();
     }
 

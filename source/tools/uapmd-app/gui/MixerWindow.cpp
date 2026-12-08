@@ -1,4 +1,5 @@
 #include "MixerWindow.hpp"
+#include "SharedTheme.hpp"
 #include "TrackMixActions.hpp"
 
 #include <algorithm>
@@ -140,7 +141,7 @@ bool stripButton(const char* label, ImVec2 size, bool selected, ImU32 color) {
         ImGui::PushStyleColor(ImGuiCol_Text, tint);
         ImGui::PushStyleColor(ImGuiCol_Border, tint);
     }
-    const bool pressed = ImGui::Button(label,
+    const bool pressed = remidy_imgui::metalButton(label,
         ImVec2(std::max(size.x, buttonWidth(label)), std::max(size.y, ImGui::GetFrameHeight())));
     if (selected)
         ImGui::PopStyleColor(3);
@@ -290,11 +291,11 @@ void MixerWindow::renderStrip(uapmd::SequencerEngine& engine, Strip& strip, floa
             ImGui::SameLine(stripStart + available - readoutWidth);
         } else
             ImGui::SetCursorPosX(stripStart + available - readoutWidth);
-        if (ImGui::Button(value.c_str(), ImVec2(readoutWidth, 0)))
+        if (remidy_imgui::metalButton(value.c_str(), ImVec2(readoutWidth, 0)))
             commands.setTrackOutputPanners(strip.index, track.outputPannersWithStereoBalance(pannerBus, 0.0f));
         ImGui::SetItemTooltip("Center balance");
         ImGui::SetNextItemWidth(available);
-        const bool changed = ImGui::SliderFloat("##Balance", &balance, -100.0f, 100.0f, "", ImGuiSliderFlags_AlwaysClamp);
+        const bool changed = remidy_imgui::metalSliderFloat("##Balance", &balance, -100.0f, 100.0f, "", ImGuiSliderFlags_AlwaysClamp);
         updateGesture(commands.history(), "Change track balance");
         if (changed)
             commands.setTrackOutputPanners(strip.index, track.outputPannersWithStereoBalance(pannerBus, balance / 100.0f));
@@ -324,7 +325,7 @@ void MixerWindow::renderStrip(uapmd::SequencerEngine& engine, Strip& strip, floa
     ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0));
     const double gain = track.trackGain();
     float position = gainPosition(gain);
-    const bool gainChanged = ImGui::VSliderFloat(
+    const bool gainChanged = remidy_imgui::metalVSliderFloat(
         "##Gain", ImVec2(faderWidth, meterHeight), &position, 0.0f, 1.0f, "");
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar();
@@ -565,14 +566,14 @@ void MixerWindow::render(float uiScale) {
     const char* muteLabel = anyMuted ? "Unmute all" : "Mute all";
     const char* soloLabel = anySolo ? "Unsolo all" : "Solo all";
     ImGui::BeginDisabled(regularCount == 0);
-    if (ImGui::Button(muteLabel, ImVec2(buttonWidth(muteLabel), 0.0f)))
+    if (remidy_imgui::metalButton(muteLabel, ImVec2(buttonWidth(muteLabel), 0.0f)))
         setAllTracks(commands, trackList, true, !anyMuted, muteLabel);
     ImGui::SameLine();
-    if (ImGui::Button(soloLabel, ImVec2(buttonWidth(soloLabel), 0.0f)))
+    if (remidy_imgui::metalButton(soloLabel, ImVec2(buttonWidth(soloLabel), 0.0f)))
         setAllTracks(commands, trackList, false, !anySolo, soloLabel);
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Clear peaks", ImVec2(buttonWidth("Clear peaks"), 0.0f)))
+    if (remidy_imgui::metalButton("Clear peaks", ImVec2(buttonWidth("Clear peaks"), 0.0f)))
         for (auto& [key, display] : meters_)
             for (auto& bus : display.buses)
                 for (auto& channel : bus)
@@ -582,7 +583,7 @@ void MixerWindow::render(float uiScale) {
         const auto width = buttonWidth("Latency Monitor");
         if (right - ImGui::GetItemRectMax().x >= width + ImGui::GetStyle().ItemSpacing.x)
             ImGui::SameLine();
-        if (ImGui::Button("Latency Monitor", ImVec2(width, 0.0f)))
+        if (remidy_imgui::metalButton("Latency Monitor", ImVec2(width, 0.0f)))
             callbacks_.show_latency_monitor();
     }
 

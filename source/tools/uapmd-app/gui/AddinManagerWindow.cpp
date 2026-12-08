@@ -1,6 +1,7 @@
 #include "AddinManagerWindow.hpp"
 
 #include <imgui.h>
+#include "SharedTheme.hpp"
 
 namespace uapmd_app_gui {
 
@@ -66,7 +67,7 @@ void AddinManagerWindow::render(float uiScale) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             bool enabled = addin.state == uapmd_addin::AddinState::Active;
-            if (ImGui::Checkbox("##enabled", &enabled))
+            if (remidy_imgui::metalCheckbox("##enabled", &enabled))
                 runtime_.setEnabled(addin.package_id, addin.addin_id, enabled);
             ImGui::TableSetColumnIndex(1);
             ImGui::TextUnformatted(addin.name.c_str());

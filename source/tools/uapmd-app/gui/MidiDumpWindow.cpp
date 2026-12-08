@@ -15,6 +15,7 @@
 #include "ContextActions.hpp"
 #include "FontIcons.hpp"
 #include <imgui.h>
+#include "SharedTheme.hpp"
 
 
 namespace uapmd_app_gui {
@@ -657,7 +658,7 @@ void MidiDumpWindow::renderWindow(WindowState& state, const RenderContext& conte
                     }
                 }
                 ImGui::EndDisabled();
-            } else if (ImGui::Button("Refresh")) {
+            } else if (remidy_imgui::metalButton("Refresh")) {
                 confirmDiscard = true;
             }
         }
@@ -665,12 +666,12 @@ void MidiDumpWindow::renderWindow(WindowState& state, const RenderContext& conte
         if (ImGui::BeginPopupModal("ConfirmDiscard", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::TextUnformatted("Discard all edits and reload the clip?");
             ImGui::Spacing();
-            if (ImGui::Button("Discard", ImVec2(120 * context.uiScale, 0))) {
+            if (remidy_imgui::metalButton("Discard", ImVec2(120 * context.uiScale, 0))) {
                 confirmDiscard = true;
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button("Cancel", ImVec2(120 * context.uiScale, 0))) {
+            if (remidy_imgui::metalButton("Cancel", ImVec2(120 * context.uiScale, 0))) {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
@@ -690,7 +691,7 @@ void MidiDumpWindow::renderWindow(WindowState& state, const RenderContext& conte
         ImGui::SameLine();
         const bool disabledApply = !editingEnabled || hasValidationErrors(state) || !state.hasPendingChanges;
         ImGui::BeginDisabled(disabledApply);
-        if (ImGui::Button("Apply Changes") && context.applyEdits) {
+        if (remidy_imgui::metalButton("Apply Changes") && context.applyEdits) {
             EditPayload payload;
             payload.trackIndex = dump.trackIndex;
             payload.clipId = dump.clipId;
@@ -857,7 +858,7 @@ void MidiDumpWindow::renderWindow(WindowState& state, const RenderContext& conte
                         ImGui::BeginDisabled(!editingEnabled);
                         const std::string comboId = std::format("LengthPresetCombo##{}", rowIndex);
                         ImGui::SetNextItemWidth(buttonWidth);
-                        if (ImGui::BeginCombo(comboId.c_str(), icons::ContextMenu)) {
+                        if (remidy_imgui::metalBeginCombo(comboId.c_str(), icons::ContextMenu)) {
                             uint64_t currentDelta = deltaTicks(state, lengthIndex);
                             for (const auto& opt : kLengthOptions) {
                                 uint64_t presetTicks = ticksForFraction(state.data.tickResolution, opt.denominator);

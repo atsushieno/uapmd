@@ -1,4 +1,5 @@
 #include "PluginSelector.hpp"
+#include "SharedTheme.hpp"
 #include <algorithm>
 #include <chrono>
 #include <ctime>
@@ -113,7 +114,7 @@ void PluginSelector::render() {
         ImGui::BeginDisabled();
     }
 
-    if (ImGui::Button("Scan Plugins")) {
+    if (remidy_imgui::metalButton("Scan Plugins")) {
         if (onScanPlugins_) {
             double timeoutSeconds = remoteScanTimeoutSeconds_;
             if (timeoutSeconds < 0.0)
@@ -132,19 +133,19 @@ void PluginSelector::render() {
         ImGui::SameLine();
         ImGui::Text("Scanning...");
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
+        if (remidy_imgui::metalButton("Cancel")) {
             appModel.cancelPluginScanning();
         }
     } else {
         ImGui::SameLine();
-        ImGui::Checkbox("Force Rescan", &forceRescan_);
+        remidy_imgui::metalCheckbox("Force Rescan", &forceRescan_);
     }
 
     if constexpr (kRemoteScannerSupported) {
         ImGui::SameLine();
         if (isScanning_)
             ImGui::BeginDisabled();
-        ImGui::Checkbox("Remote scanner process", &useRemoteScanner_);
+        remidy_imgui::metalCheckbox("Remote scanner process", &useRemoteScanner_);
         if (isScanning_)
             ImGui::EndDisabled();
         ImGui::SameLine();
@@ -164,7 +165,7 @@ void PluginSelector::render() {
         if (scanState.totalBundles > 0) {
             float progress = static_cast<float>(scanState.processedBundles) / static_cast<float>(scanState.totalBundles);
             auto label = std::format("{} / {}", scanState.processedBundles, scanState.totalBundles);
-            ImGui::ProgressBar(progress, ImVec2(-1, 0), label.c_str());
+            remidy_imgui::metalProgressBar(progress, ImVec2(-1, 0), label.c_str());
             if (scanState.totalBundles > scanState.processedBundles)
                 ImGui::Text("Discovered %u bundle(s) so far", scanState.totalBundles);
         } else {
@@ -185,7 +186,7 @@ void PluginSelector::render() {
         } else {
             ImGui::Text("Last scan processed %u bundle(s).", scanState.processedBundles);
         }
-        if (ImGui::Button("Show scan report")) {
+        if (remidy_imgui::metalButton("Show scan report")) {
             reportWindowOpen_ = true;
             if (scanReportText_.empty()) {
                 scanReportText_ = uapmd_app::AppModel::instance().generateScanReport();
@@ -205,7 +206,7 @@ void PluginSelector::render() {
         if (blocklist.empty()) {
             ImGui::TextUnformatted("No blocked plugin bundles.");
         } else {
-            if (ImGui::Button("Clear blocklist")) {
+            if (remidy_imgui::metalButton("Clear blocklist")) {
                 appModel.clearPluginBlocklist();
             }
             const float rowHeight = ImGui::GetFrameHeight() + ImGui::GetStyle().CellPadding.y * 2.0f;
@@ -260,7 +261,7 @@ void PluginSelector::render() {
     if (!canInstantiate) {
         ImGui::BeginDisabled();
     }
-    if (ImGui::Button("Instantiate Plugin")) {
+    if (remidy_imgui::metalButton("Instantiate Plugin")) {
         // Call the callback
         if (onInstantiatePlugin_) {
             onInstantiatePlugin_(selection.format, selection.pluginId, targetTrackIndex_);
@@ -285,7 +286,7 @@ void PluginSelector::render() {
                 refreshReportBuffer();
             auto parsedRows = parseScanReportMarkdown(scanReportText_);
             if (!parsedRows.empty()) {
-                if (ImGui::Button("Copy as Markdown")) {
+                if (remidy_imgui::metalButton("Copy as Markdown")) {
                     ImGui::SetClipboardText(scanReportText_.c_str());
                 }
                 ImGui::SameLine();

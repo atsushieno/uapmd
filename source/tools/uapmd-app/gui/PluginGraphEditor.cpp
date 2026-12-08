@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <imgui.h>
+#include "SharedTheme.hpp"
 
 #include <uapmd-app-model/uapmd-app-model.hpp>
 
@@ -238,7 +239,7 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
         return;
     }
 
-    if (ImGui::Button("Revert to Simple Graph")) {
+    if (remidy_imgui::metalButton("Revert to Simple Graph")) {
         if (uapmd_app::AppModel::instance().revertTrackToSimpleGraph(window.track_index)) {
             destroyWindow(window.track_index);
             return;

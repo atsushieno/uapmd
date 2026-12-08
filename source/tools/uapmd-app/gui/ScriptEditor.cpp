@@ -2,6 +2,7 @@
 #include "ContextActions.hpp"
 #include <uapmd-app-model/uapmd-app-model.hpp>
 #include <imgui.h>
+#include "SharedTheme.hpp"
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
@@ -86,7 +87,7 @@ void ScriptEditor::render()
         ImGui::Separator();
 
         // Run button
-        if (ImGui::Button ("Run"))
+        if (remidy_imgui::metalButton("Run"))
             executeScript();
 
         ImGui::SameLine();

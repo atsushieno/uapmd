@@ -7,6 +7,7 @@
 #include <unordered_set>
 
 #include <imgui.h>
+#include "SharedTheme.hpp"
 #include <remidy-gui/remidy-gui.hpp>
 
 #include <uapmd-app-model/uapmd-app-model.hpp>
@@ -354,7 +355,7 @@ void InstanceDetails::render(const RenderContext& context) {
                             ImGui::BeginDisabled();
                         }
                         const char* uiButtonText = trackInstance->uiVisible ? "Hide UI" : "Show UI";
-                        if (ImGui::Button(uiButtonText)) {
+                        if (remidy_imgui::metalButton(uiButtonText)) {
                             if (trackInstance->uiVisible) {
                                 uapmd_app::AppModel::instance().hidePluginUI(instanceId);
                             } else {
@@ -372,7 +373,7 @@ void InstanceDetails::render(const RenderContext& context) {
                             ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
                         const char* toggleIcon = pluginBypassed ? uapmd_app_gui::icons::ToggleOff : uapmd_app_gui::icons::ToggleOn;
                         std::string toggleLabel = std::format("{}##InstanceBypass{}", toggleIcon, instanceId);
-                        if (ImGui::Button(toggleLabel.c_str()))
+                        if (remidy_imgui::metalButton(toggleLabel.c_str()))
                             if (uapmd_app::AppModel::instance()
                                     .sequencer().engine()->commands()
                                     .setPluginBypassed(instanceId, !pluginBypassed))
@@ -387,21 +388,21 @@ void InstanceDetails::render(const RenderContext& context) {
                     }
                 }
 
-                if (ImGui::Button("Save State")) {
+                if (remidy_imgui::metalButton("Save State")) {
                     if (context.savePluginState) {
                         context.savePluginState(instanceId);
                     }
                 }
 
                 ImGui::SameLine();
-                if (ImGui::Button("Load State")) {
+                if (remidy_imgui::metalButton("Load State")) {
                     if (context.loadPluginState) {
                         context.loadPluginState(instanceId);
                     }
                 }
 
                 ImGui::SameLine();
-                if (ImGui::Button("Delete")) {
+                if (remidy_imgui::metalButton("Delete")) {
                     deleteRequested = true;
                 }
 
@@ -419,7 +420,7 @@ void InstanceDetails::render(const RenderContext& context) {
                 ImGui::TextUnformatted("Pitchbend:");
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(140.0f);
-                if (ImGui::SliderFloat("##Pitchbend", &detailsState.pitchBendValue,
+                if (remidy_imgui::metalSliderFloat("##Pitchbend", &detailsState.pitchBendValue,
                                        -1.0f, 1.0f, "%.2f", ImGuiSliderFlags_NoInput)) {
                     sequencer.engine()->sendPitchBend(instanceId, detailsState.pitchBendValue);
                 }
@@ -428,7 +429,7 @@ void InstanceDetails::render(const RenderContext& context) {
                 ImGui::TextUnformatted("Chan.Pressure:");
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(150.0f);
-                if (ImGui::SliderFloat("##ChanPressure", &detailsState.channelPressureValue,
+                if (remidy_imgui::metalSliderFloat("##ChanPressure", &detailsState.channelPressureValue,
                                        0.0f, 1.0f, "%.2f", ImGuiSliderFlags_NoInput)) {
                     sequencer.engine()->sendChannelPressure(instanceId, detailsState.channelPressureValue);
                 }
@@ -448,7 +449,7 @@ void InstanceDetails::render(const RenderContext& context) {
                         }
                     }
 
-                    if (ImGui::BeginCombo("##PresetCombo", presetPreviewLabel.c_str())) {
+                    if (remidy_imgui::metalBeginCombo("##PresetCombo", presetPreviewLabel.c_str())) {
                         for (size_t i = 0; i < detailsState.presets.size(); i++) {
                             const bool isSelected = (detailsState.selectedPreset == static_cast<int>(i));
                             std::string displayName = detailsState.presets[i].name;
@@ -502,7 +503,7 @@ void InstanceDetails::render(const RenderContext& context) {
                         snprintf(groupPreview, sizeof(groupPreview), "—");
 
                     ImGui::SetNextItemWidth(80.0f);
-                    if (ImGui::BeginCombo("##UmpGroup", groupPreview)) {
+                    if (remidy_imgui::metalBeginCombo("##UmpGroup", groupPreview)) {
                         for (uint8_t g = 0; g < 16; ++g) {
                             const bool inUse = usedGroups.count(g) > 0;
                             if (inUse) ImGui::BeginDisabled();

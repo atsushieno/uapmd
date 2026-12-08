@@ -12,6 +12,7 @@
 #include <utility>
 
 #include <imgui.h>
+#include "SharedTheme.hpp"
 #include <umppi/umppi.hpp>
 
 namespace uapmd_app_gui {
@@ -335,14 +336,14 @@ void StepSequencerEditor::render(const RenderContext& context) {
                                    "clip data. Opening alone will not change the clip.");
             ImGui::PopTextWrapPos();
             ImGui::Spacing();
-            if (ImGui::Button("Close without changes") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            if (remidy_imgui::metalButton("Close without changes") || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
                 state_.visible = false;
                 state_.pendingOriginWarning = false;
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SetItemDefaultFocus();
             ImGui::SameLine();
-            if (ImGui::Button("Open anyway")) {
+            if (remidy_imgui::metalButton("Open anyway")) {
                 state_.pendingOriginWarning = false;
                 resetFromPreview(true, true);
                 ImGui::CloseCurrentPopup();
@@ -377,30 +378,30 @@ void StepSequencerEditor::renderWindow(const RenderContext& context) {
         int noteSet = state_.noteSet == NoteSet::GmDrums ? 0 : 1;
         const char* noteSetLabels[] = {"GM Drums", "All Notes"};
         ImGui::SetNextItemWidth(110.0f * context.uiScale);
-        if (ImGui::Combo("Note set", &noteSet, noteSetLabels, IM_ARRAYSIZE(noteSetLabels))) {
+        if (remidy_imgui::metalCombo("Note set", &noteSet, noteSetLabels, IM_ARRAYSIZE(noteSetLabels))) {
             state_.noteSet = noteSet == 0 ? NoteSet::GmDrums : NoteSet::AllNotes;
             resetFromPreview(true);
         }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(75.0f * context.uiScale);
-        changed |= ImGui::SliderInt("Steps", &state_.patternSteps, 1, 128);
+        changed |= remidy_imgui::metalSliderInt("Steps", &state_.patternSteps, 1, 128);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(75.0f * context.uiScale);
-        changed |= ImGui::SliderInt("Repetitions", &state_.repetitions, 1, 64);
+        changed |= remidy_imgui::metalSliderInt("Repetitions", &state_.repetitions, 1, 64);
 
         const char* divisionLabels[] = {"1/1", "1/2", "1/4", "1/8", "1/16", "1/32"};
         ImGui::SetNextItemWidth(80.0f * context.uiScale);
-        if (ImGui::Combo("Division", &state_.divisionIndex, divisionLabels, kDivisionCount))
+        if (remidy_imgui::metalCombo("Division", &state_.divisionIndex, divisionLabels, kDivisionCount))
             changed = true;
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90.0f * context.uiScale);
-        if (ImGui::SliderFloat("Default Velocity", &state_.defaultVelocity, 0.0f, 1.0f)) {
+        if (remidy_imgui::metalSliderFloat("Default Velocity", &state_.defaultVelocity, 0.0f, 1.0f)) {
             state_.dirty = true;
             editedThisFrame = true;
         }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90.0f * context.uiScale);
-        if (ImGui::SliderFloat("Default Gate", &state_.defaultGate, 0.05f, 1.0f)) {
+        if (remidy_imgui::metalSliderFloat("Default Gate", &state_.defaultGate, 0.05f, 1.0f)) {
             state_.dirty = true;
             editedThisFrame = true;
         }
@@ -464,7 +465,7 @@ void StepSequencerEditor::renderWindow(const RenderContext& context) {
                 ImGui::PushStyleColor(ImGuiCol_Button, baseColor);
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hoverColor);
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, heldColor);
-                if (ImGui::Button("##step", ImVec2(buttonSize, buttonSize))) {
+                if (remidy_imgui::metalButton("##step", ImVec2(buttonSize, buttonSize))) {
                     step.active = !step.active;
                     if (step.active) {
                         step.velocity = state_.defaultVelocity;
@@ -508,7 +509,7 @@ void StepSequencerEditor::renderWindow(const RenderContext& context) {
                             state_.pendingSliderClickTime = ImGui::GetTime();
                         }
                         ImGui::SetNextItemWidth(230.0f * context.uiScale);
-                        const bool velocityChanged = ImGui::SliderFloat("##velocity_slider", &step.velocity,
+                        const bool velocityChanged = remidy_imgui::metalSliderFloat("##velocity_slider", &step.velocity,
                                                                          0.0f, 1.0f, "%.3f",
                                                                          ImGuiSliderFlags_NoInput);
                         const ImVec2 velocityMin = ImGui::GetItemRectMin();
@@ -726,7 +727,7 @@ void StepSequencerEditor::renderWindow(const RenderContext& context) {
             apply(context);
         ImGui::TextDisabled("Changes apply immediately");
         ImGui::SameLine();
-        if (ImGui::Button("Reload"))
+        if (remidy_imgui::metalButton("Reload"))
             resetFromPreview(false, true);
         if (!state_.status.empty()) {
             ImGui::SameLine();

@@ -1,4 +1,5 @@
 #include "ParameterList.hpp"
+#include "SharedTheme.hpp"
 #include "ContextActions.hpp"
 #include <algorithm>
 #include <iostream>
@@ -157,7 +158,7 @@ void ParameterList::render() {
         ImGui::SetNextItemWidth(contextComboWidth);
         int contextIndex = static_cast<int>(context_);
         contextIndex = std::clamp(contextIndex, 0, IM_ARRAYSIZE(kContextLabels) - 1);
-        if (ImGui::BeginCombo("##ParameterContext", kContextLabels[contextIndex])) {
+        if (remidy_imgui::metalBeginCombo("##ParameterContext", kContextLabels[contextIndex])) {
             for (int i = 0; i < IM_ARRAYSIZE(kContextLabels); ++i) {
                 const bool isSelected = (i == contextIndex);
                 if (UapmdSelectable(kContextLabels[i], isSelected))
@@ -174,7 +175,7 @@ void ParameterList::render() {
         ImGui::SetNextItemWidth(contextValueWidth);
         const int contextValueCount = static_cast<int>(contextValueLabels_.size());
         const auto& previewLabel = contextValueLabels_[static_cast<size_t>(contextValue_)];
-        if (ImGui::BeginCombo("##ParameterContextValue", previewLabel.c_str())) {
+        if (remidy_imgui::metalBeginCombo("##ParameterContextValue", previewLabel.c_str())) {
             for (int idx = 0; idx < contextValueCount; ++idx) {
                 bool isSelected = (idx == contextValue_);
                 if (UapmdSelectable(contextValueLabels_[static_cast<size_t>(idx)].c_str(), isSelected)) {
@@ -264,7 +265,7 @@ void ParameterList::render() {
             }
 
             ImGui::SetNextItemWidth(sliderWidth);
-            if (ImGui::SliderFloat(controlId.c_str(), &parameterValues_[paramIndex],
+            if (remidy_imgui::metalSliderFloat(controlId.c_str(), &parameterValues_[paramIndex],
                                    static_cast<float>(param.minPlainValue),
                                    static_cast<float>(param.maxPlainValue), format)) {
                 parameterChanged = true;
@@ -337,7 +338,7 @@ void ParameterList::render() {
 
             ImGui::TableNextColumn();
             std::string resetId = "Reset##" + std::to_string(param.index);
-            if (ImGui::Button(resetId.c_str())) {
+            if (remidy_imgui::metalButton(resetId.c_str())) {
                 parameterValues_[paramIndex] = static_cast<float>(param.defaultPlainValue);
                 if (onParameterChanged_) {
                     onParameterChanged_(param.index, parameterValues_[paramIndex]);

@@ -1,4 +1,5 @@
 #include "TrackList.hpp"
+#include "SharedTheme.hpp"
 #include <uapmd-app-model/uapmd-app-model.hpp>
 #include <algorithm>
 #include <array>
@@ -143,7 +144,7 @@ void TrackList::renderInstanceRow(const TrackInstance& instance, bool showTrackC
 
             ImGui::SameLine();
             std::string deviceButtonLabel = (instance.deviceRunning ? "Disable##" : "Enable##") + std::to_string(instance.instanceId);
-            if (ImGui::Button(deviceButtonLabel.c_str(), ImVec2(buttonWidth, 0.0f))) {
+            if (remidy_imgui::metalButton(deviceButtonLabel.c_str(), ImVec2(buttonWidth, 0.0f))) {
                 if (instance.deviceRunning) {
                     if (onDisableDevice_) {
                         onDisableDevice_(instance.instanceId);
@@ -167,7 +168,7 @@ void TrackList::renderInstanceRow(const TrackInstance& instance, bool showTrackC
     // Details toggle column
     ImGui::TableSetColumnIndex(4);
     std::string buttonLabel = (instance.detailsVisible ? "Hide##" : "Show##") + std::to_string(instance.instanceId);
-    if (ImGui::Button(buttonLabel.c_str())) {
+    if (remidy_imgui::metalButton(buttonLabel.c_str())) {
         if (instance.detailsVisible) {
             if (onHideDetails_) {
                 onHideDetails_(instance.instanceId);

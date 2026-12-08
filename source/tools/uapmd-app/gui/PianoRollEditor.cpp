@@ -14,6 +14,7 @@
 #include "TouchInput.hpp"
 
 #include <imgui.h>
+#include "SharedTheme.hpp"
 #include <umppi/umppi.hpp>
 
 
@@ -70,8 +71,8 @@ PianoRollTheme getPianoRollTheme() {
     const ImVec4 border = c[ImGuiCol_Border];
     const ImVec4 text = c[ImGuiCol_Text];
     const ImVec4 text_disabled = c[ImGuiCol_TextDisabled];
-    const ImVec4 accent = c[ImGuiCol_Button];
-    const ImVec4 accent_hover = c[ImGuiCol_ButtonHovered];
+    const ImVec4 accent = remidy_imgui::metalTheme().accent;
+    const ImVec4 accent_hover = remidy_imgui::metalTheme().accent_hovered;
     const ImVec4 accent_active = c[ImGuiCol_ButtonActive];
     const ImVec4 header = c[ImGuiCol_Header];
 
@@ -270,16 +271,16 @@ void PianoRollEditor::renderControls(WindowState& state, float uiScale) {
     const float itemW = 140.0f * uiScale;
 
     ImGui::SetNextItemWidth(itemW);
-    ImGui::SliderFloat("Beats in View##pr_h", &state.view.visibleBeats, 1.0f, 512.0f,
+    remidy_imgui::metalSliderFloat("Beats in View##pr_h", &state.view.visibleBeats, 1.0f, 512.0f,
                        "%.1f beats", ImGuiSliderFlags_Logarithmic);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(itemW);
-    ImGui::SliderFloat("V Zoom##pr_v", &state.view.vZoom, 4.0f, 48.0f, "%.0f px");
+    remidy_imgui::metalSliderFloat("V Zoom##pr_v", &state.view.vZoom, 4.0f, 48.0f, "%.0f px");
     ImGui::SameLine();
 
     // Snap grid selector
     ImGui::SetNextItemWidth(70.0f * uiScale);
-    ImGui::Combo("Snap##pr_snap", &state.view.snapIdx, kSnapLabels, kSnapOptionCount);
+    remidy_imgui::metalCombo("Snap##pr_snap", &state.view.snapIdx, kSnapLabels, kSnapOptionCount);
 
     if (state.preview) {
         ImGui::SameLine();
@@ -645,7 +646,7 @@ void PianoRollEditor::renderNoteGrid(ImDrawList* dl, ImVec2 origin, float width,
                 bool noteEdited = false;
                 ImGui::TextUnformatted("Velocity");
                 ImGui::SetNextItemWidth(230.0f * uiScale);
-                if (ImGui::SliderFloat("##velocity_slider", &note.velocity, 0.0f, 1.0f, "%.3f"))
+                if (remidy_imgui::metalSliderFloat("##velocity_slider", &note.velocity, 0.0f, 1.0f, "%.3f"))
                     noteEdited = true;
                 note.velocity = std::clamp(note.velocity, 0.0f, 1.0f);
 
@@ -994,7 +995,7 @@ void PianoRollEditor::renderAutomationPanel(WindowState& state, const RenderCont
     ImGui::SameLine();
     float vel = note.velocity;
     ImGui::SetNextItemWidth(200.0f);
-    ImGui::SliderFloat("Velocity##pr_vel", &vel, 0.0f, 1.0f, "%.3f");
+    remidy_imgui::metalSliderFloat("Velocity##pr_vel", &vel, 0.0f, 1.0f, "%.3f");
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         state.document->setNoteVelocity(state.document->selectedNoteIdx, vel);
     } else if (ImGui::IsItemActive()) {
@@ -1050,7 +1051,7 @@ void PianoRollEditor::renderAutomationPanel(WindowState& state, const RenderCont
             // Context-menu button (col 0 — always visible, never clipped)
             ImGui::TableSetColumnIndex(0);
             bool pointSelected = state.document->isObjectSelected(ae.reference_id);
-            if (ImGui::Checkbox("##selected", &pointSelected))
+            if (remidy_imgui::metalCheckbox("##selected", &pointSelected))
                 state.document->selectObject(ae.reference_id, true, true);
             ImGui::SameLine();
             {
@@ -1085,7 +1086,7 @@ void PianoRollEditor::renderAutomationPanel(WindowState& state, const RenderCont
             ImGui::TableSetColumnIndex(2);
             int typeIdx = static_cast<int>(ae.type);
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::Combo("##type", &typeIdx, kAutoTypeNames, kAutoTypeCount)) {
+            if (remidy_imgui::metalCombo("##type", &typeIdx, kAutoTypeNames, kAutoTypeCount)) {
                 ae.type = static_cast<ClipPreview::AutomationEvent::Type>(typeIdx);
                 state.document->dirtyAfterEdit = true;
             }
@@ -1142,21 +1143,21 @@ void PianoRollEditor::renderAutomationPanel(WindowState& state, const RenderCont
                     20.0f * uiScale);
 
                 // [−] decrement
-                if (ImGui::Button("-##dec", ImVec2(frameH, frameH)))
+                if (remidy_imgui::metalButton("-##dec", ImVec2(frameH, frameH)))
                     if (ae.paramIndex > 0) { --ae.paramIndex; state.document->dirtyAfterEdit = true; }
                 ImGui::SameLine();
 
                 // Slider (0 – 16383 combined NRPN index)
                 int combined = static_cast<int>(ae.paramIndex);
                 ImGui::SetNextItemWidth(sliderW);
-                if (ImGui::SliderInt("##nrpn", &combined, 0, 16383, sliderLabel)) {
+                if (remidy_imgui::metalSliderInt("##nrpn", &combined, 0, 16383, sliderLabel)) {
                     ae.paramIndex = static_cast<uint16_t>(combined);
                     state.document->dirtyAfterEdit = true;
                 }
                 ImGui::SameLine();
 
                 // [+] increment
-                if (ImGui::Button("+##inc", ImVec2(frameH, frameH)))
+                if (remidy_imgui::metalButton("+##inc", ImVec2(frameH, frameH)))
                     if (ae.paramIndex < 16383) { ++ae.paramIndex; state.document->dirtyAfterEdit = true; }
 
                 // [▼] picker arrow (NRPN only, when entries are available)
@@ -1179,14 +1180,14 @@ void PianoRollEditor::renderAutomationPanel(WindowState& state, const RenderCont
                 // Boolean switch CC: show Off / On combo
                 int onOff = ae.normalizedValue >= 0.5 ? 1 : 0;
                 ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::Combo("##val", &onOff, "Off\0On\0")) {
+                if (remidy_imgui::metalCombo("##val", &onOff, "Off\0On\0")) {
                     ae.normalizedValue = onOff ? 1.0 : 0.0;
                     state.document->dirtyAfterEdit = true;
                 }
             } else {
                 float v = static_cast<float>(ae.normalizedValue);
                 ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::SliderFloat("##val", &v, 0.0f, 1.0f, "%.4f"))
+                if (remidy_imgui::metalSliderFloat("##val", &v, 0.0f, 1.0f, "%.4f"))
                     ae.normalizedValue = static_cast<double>(v);
                 if (ImGui::IsItemDeactivatedAfterEdit())
                     state.document->dirtyAfterEdit = true;
@@ -1212,7 +1213,7 @@ void PianoRollEditor::renderAutomationPanel(WindowState& state, const RenderCont
             // Context-menu button (col 0 — always visible, never clipped)
             ImGui::TableSetColumnIndex(0);
             bool pointSelected = state.document->isObjectSelected(ae.reference_id);
-            if (ImGui::Checkbox("##selected", &pointSelected))
+            if (remidy_imgui::metalCheckbox("##selected", &pointSelected))
                 state.document->selectObject(ae.reference_id, true, true);
             ImGui::SameLine();
             {
@@ -1246,7 +1247,7 @@ void PianoRollEditor::renderAutomationPanel(WindowState& state, const RenderCont
             ImGui::TableSetColumnIndex(2);
             int typeIdx = static_cast<int>(ae.type);
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::Combo("##type", &typeIdx, kAutoTypeNames, kAutoTypeCount)) {
+            if (remidy_imgui::metalCombo("##type", &typeIdx, kAutoTypeNames, kAutoTypeCount)) {
                 ae.type = static_cast<ClipPreview::AutomationEvent::Type>(typeIdx);
                 state.document->dirtyAfterEdit = true;
             }
@@ -1303,21 +1304,21 @@ void PianoRollEditor::renderAutomationPanel(WindowState& state, const RenderCont
                     20.0f * uiScale);
 
                 // [−] decrement
-                if (ImGui::Button("-##dec", ImVec2(frameH, frameH)))
+                if (remidy_imgui::metalButton("-##dec", ImVec2(frameH, frameH)))
                     if (ae.paramIndex > 0) { --ae.paramIndex; state.document->dirtyAfterEdit = true; }
                 ImGui::SameLine();
 
                 // Slider (0 – 16383 combined NRPN index)
                 int combined = static_cast<int>(ae.paramIndex);
                 ImGui::SetNextItemWidth(sliderW);
-                if (ImGui::SliderInt("##nrpn", &combined, 0, 16383, sliderLabel)) {
+                if (remidy_imgui::metalSliderInt("##nrpn", &combined, 0, 16383, sliderLabel)) {
                     ae.paramIndex = static_cast<uint16_t>(combined);
                     state.document->dirtyAfterEdit = true;
                 }
                 ImGui::SameLine();
 
                 // [+] increment
-                if (ImGui::Button("+##inc", ImVec2(frameH, frameH)))
+                if (remidy_imgui::metalButton("+##inc", ImVec2(frameH, frameH)))
                     if (ae.paramIndex < 16383) { ++ae.paramIndex; state.document->dirtyAfterEdit = true; }
 
                 // [▼] picker arrow (NRPN only, when entries are available)
@@ -1339,14 +1340,14 @@ void PianoRollEditor::renderAutomationPanel(WindowState& state, const RenderCont
             if (isCC && isSwitchCC(ae.paramIndex)) {
                 int onOff = ae.normalizedValue >= 0.5 ? 1 : 0;
                 ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::Combo("##val", &onOff, "Off\0On\0")) {
+                if (remidy_imgui::metalCombo("##val", &onOff, "Off\0On\0")) {
                     ae.normalizedValue = onOff ? 1.0 : 0.0;
                     state.document->dirtyAfterEdit = true;
                 }
             } else {
                 float v = static_cast<float>(ae.normalizedValue);
                 ImGui::SetNextItemWidth(-1.0f);
-                if (ImGui::SliderFloat("##val", &v, 0.0f, 1.0f, "%.4f"))
+                if (remidy_imgui::metalSliderFloat("##val", &v, 0.0f, 1.0f, "%.4f"))
                     ae.normalizedValue = static_cast<double>(v);
                 if (ImGui::IsItemDeactivatedAfterEdit())
                     state.document->dirtyAfterEdit = true;
@@ -1452,9 +1453,9 @@ void PianoRollEditor::renderWindow(WindowState& state, const RenderContext& ctx)
     renderControls(state, uiScale);
     if (!state.document->edit_error.empty()) {
         ImGui::TextWrapped("Edits were not saved: %s", state.document->edit_error.c_str());
-        if (state.document->retry_available && ImGui::Button("Retry saving"))
+        if (state.document->retry_available && remidy_imgui::metalButton("Retry saving"))
             state.document->dirtyAfterEdit = true;
-        if (ImGui::Button("Dismiss error"))
+        if (remidy_imgui::metalButton("Dismiss error"))
             state.document->edit_error.clear();
     }
     ImGui::Separator();
@@ -1507,8 +1508,8 @@ void PianoRollEditor::renderWindow(WindowState& state, const RenderContext& ctx)
     const auto& style = ImGui::GetStyle();
     const ImVec4 scrollbarBg = mixColor(style.Colors[ImGuiCol_ScrollbarBg],
                                          style.Colors[ImGuiCol_FrameBg], 0.35f);
-    const ImVec4 scrollbarGrab = style.Colors[ImGuiCol_Button];
-    const ImVec4 scrollbarGrabHovered = style.Colors[ImGuiCol_ButtonHovered];
+    const ImVec4 scrollbarGrab = remidy_imgui::metalTheme().accent;
+    const ImVec4 scrollbarGrabHovered = remidy_imgui::metalTheme().accent_hovered;
     const ImVec4 scrollbarGrabActive = style.Colors[ImGuiCol_ButtonActive];
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0f, 0.0f});
@@ -1755,14 +1756,14 @@ void PianoRollEditor::renderWindow(WindowState& state, const RenderContext& ctx)
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Delete the selected note?");
         ImGui::Spacing();
-        if (ImGui::Button("Delete", {120.0f * uiScale, 0.0f})) {
+        if (remidy_imgui::metalButton("Delete", {120.0f * uiScale, 0.0f})) {
             const int idx = state.noteToDeleteIdx;
             state.document->deleteNote(idx);
             state.noteToDeleteIdx = -1;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", {120.0f * uiScale, 0.0f})) {
+        if (remidy_imgui::metalButton("Cancel", {120.0f * uiScale, 0.0f})) {
             state.noteToDeleteIdx = -1;
             ImGui::CloseCurrentPopup();
         }

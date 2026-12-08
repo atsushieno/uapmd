@@ -1,4 +1,5 @@
 #include "MixerMonitorWindow.hpp"
+#include "SharedTheme.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -99,13 +100,13 @@ void MixerMonitorWindow::render(float uiScale) {
     ImGui::Text("Latency Drain: %s", latencyDrainActive ? "active" : "inactive");
     ImGui::SameLine();
     ImGui::Text("Output Alignment: %s", outputAlignmentActive ? "active" : "inactive");
-    if (ImGui::Combo("Playback Compensation", &playbackCompMode, playbackCompItems, IM_ARRAYSIZE(playbackCompItems))) {
+    if (remidy_imgui::metalCombo("Playback Compensation", &playbackCompMode, playbackCompItems, IM_ARRAYSIZE(playbackCompItems))) {
         auto settings = latencyManager->projectSettings();
         settings.playback_compensation_mode =
             static_cast<uapmd::PlaybackCompensationMode>(playbackCompMode);
         engine->commands().setLatencyCompensationSettings(settings);
     }
-    if (ImGui::Combo("Input Monitoring", &inputMonitoringPolicy, inputMonitoringItems, IM_ARRAYSIZE(inputMonitoringItems))) {
+    if (remidy_imgui::metalCombo("Input Monitoring", &inputMonitoringPolicy, inputMonitoringItems, IM_ARRAYSIZE(inputMonitoringItems))) {
         auto settings = latencyManager->projectSettings();
         settings.input_monitoring_policy =
             static_cast<uapmd::InputMonitoringPolicy>(inputMonitoringPolicy);
@@ -113,7 +114,7 @@ void MixerMonitorWindow::render(float uiScale) {
     }
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", inputMonitoringPolicyHint(static_cast<uapmd::InputMonitoringPolicy>(inputMonitoringPolicy)));
-    if (ImGui::Combo("DEBUG Realtime Infinite Tail", &realtimeInfiniteTailPolicy, realtimeInfiniteTailPolicyItems, IM_ARRAYSIZE(realtimeInfiniteTailPolicyItems)))
+    if (remidy_imgui::metalCombo("DEBUG Realtime Infinite Tail", &realtimeInfiniteTailPolicy, realtimeInfiniteTailPolicyItems, IM_ARRAYSIZE(realtimeInfiniteTailPolicyItems)))
         latencyManager->realtimeInfiniteTailPolicy(static_cast<uapmd::RealtimeInfiniteTailPolicy>(realtimeInfiniteTailPolicy));
 
     ImGui::Separator();
@@ -166,7 +167,7 @@ void MixerMonitorWindow::render(float uiScale) {
             if (trackIndex >= 0) {
                 bool recordArmed = latencyManager->trackRecordArmed(static_cast<uapmd_track_index_t>(trackIndex));
                 const std::string checkboxId = std::format("##record-track-{}", trackIndex);
-                if (ImGui::Checkbox(checkboxId.c_str(), &recordArmed)) {
+                if (remidy_imgui::metalCheckbox(checkboxId.c_str(), &recordArmed)) {
                     auto settings = latencyManager->projectSettings();
                     auto& tracks = settings.record_armed_track_indexes;
                     std::erase(tracks, trackIndex);
@@ -182,7 +183,7 @@ void MixerMonitorWindow::render(float uiScale) {
             if (trackIndex >= 0) {
                 bool monitorEnabled = latencyManager->trackMonitoringEnabled(static_cast<uapmd_track_index_t>(trackIndex));
                 const std::string checkboxId = std::format("##monitor-track-{}", trackIndex);
-                if (ImGui::Checkbox(checkboxId.c_str(), &monitorEnabled)) {
+                if (remidy_imgui::metalCheckbox(checkboxId.c_str(), &monitorEnabled)) {
                     auto settings = latencyManager->projectSettings();
                     auto& tracks = settings.monitored_track_indexes;
                     std::erase(tracks, trackIndex);

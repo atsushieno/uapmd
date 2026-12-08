@@ -501,7 +501,7 @@ void MainWindow::render(void* window) {
             ImGui::PushStyleColor(ImGuiCol_Button, baseColor);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hoverColor);
             ImGui::PushStyleColor(ImGuiCol_ButtonActive, activeColor);
-            if (ImGui::Button(audioEngineLabel)) {
+            if (remidy_imgui::metalButton(audioEngineLabel)) {
                 appModel.setAudioEngineEnabled(!audioEngineEnabled);
             }
             ImGui::PopStyleColor(3);
@@ -653,7 +653,7 @@ void MainWindow::render(void* window) {
             }
             int selectedIndex = currentScaleIndex;
             ImGui::SetNextItemWidth(100.0f * uiScale_);
-            if (ImGui::BeginCombo("##UiScaleCombo", kUiScaleLabels[currentScaleIndex])) {
+            if (remidy_imgui::metalBeginCombo("##UiScaleCombo", kUiScaleLabels[currentScaleIndex])) {
                 for (int i = 0; i < static_cast<int>(kUiScaleOptions.size()); ++i) {
                     bool isSelected = (selectedIndex == i);
                     if (UapmdSelectable(kUiScaleLabels[i], isSelected)) {
@@ -673,11 +673,11 @@ void MainWindow::render(void* window) {
 
             // Theme toggle
             const char* themeLabel = icons::LightDarkSwitch;
-            if (ImGui::Button(themeLabel)) {
+            if (remidy_imgui::metalButton(themeLabel)) {
                 toggleTheme();
             }
 
-            if (ImGui::Button("Plugins")) {
+            if (remidy_imgui::metalButton("Plugins")) {
                 timelineEditor_.pluginSelector().setTargetNewTrack();
                 auto& showSelector = timelineEditor_.showPluginSelectorWindow();
                 showSelector = !showSelector;
@@ -701,7 +701,7 @@ void MainWindow::render(void* window) {
             const bool recording = transport.isRecording();
             if (recording)
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.88f, 0.20f, 0.20f, 1.0f));
-            if (ImGui::Button(icons::Record)) {
+            if (remidy_imgui::metalButton(icons::Record)) {
                 auto* engine = appModel.sequencer().engine();
                 auto* recorder = dynamic_cast<uapmd::MidiRecorder*>(
                     engine->findPlaybackEngineExtension("midi-recorder"));
@@ -728,7 +728,7 @@ void MainWindow::render(void* window) {
             const auto playStopLabel =
                 std::string(transportEngaged ? icons::Stop : icons::Play)
                     + "##TransportPlayStop";
-            if (ImGui::Button(playStopLabel.c_str())) {
+            if (remidy_imgui::metalButton(playStopLabel.c_str())) {
                 if (transportEngaged)
                     transport.stop();
                 else
@@ -741,7 +741,7 @@ void MainWindow::render(void* window) {
             const auto pauseResumeLabel =
                 std::string(transportPaused ? icons::Play : icons::Pause)
                     + "##TransportPauseResume";
-            if (ImGui::Button(pauseResumeLabel.c_str())) {
+            if (remidy_imgui::metalButton(pauseResumeLabel.c_str())) {
                 if (transportPaused)
                     transport.resume();
                 else
@@ -763,7 +763,7 @@ void MainWindow::render(void* window) {
                 const bool hasLoopRegion = transport.loopEndSeconds() > transport.loopStartSeconds();
                 if (looping)
                     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-                if (ImGui::Button("Loop##TransportLoop")) {
+                if (remidy_imgui::metalButton("Loop##TransportLoop")) {
                     if (hasLoopRegion) {
                         transport.setLooping(!looping);
                     } else {
@@ -829,7 +829,7 @@ void MainWindow::render(void* window) {
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 360.0f * uiScale_);
                 ImGui::TextUnformatted(reload_plugins_message_.c_str());
                 ImGui::PopTextWrapPos();
-                if (ImGui::Button("OK")) {
+                if (remidy_imgui::metalButton("OK")) {
                     reload_plugins_message_.clear();
                     ImGui::CloseCurrentPopup();
                 }
@@ -1004,13 +1004,13 @@ void MainWindow::renderUnsavedProjectDialog() {
         ImGui::TextWrapped("The project has unsaved changes.");
         ImGui::Spacing();
 
-        if (ImGui::Button("Save Project", ImVec2(120.0f * uiScale_, 0.0f))) {
+        if (remidy_imgui::metalButton("Save Project", ImVec2(120.0f * uiScale_, 0.0f))) {
             postSaveAction_ = PostSaveAction::Close;
             handleSaveProject();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Discard", ImVec2(100.0f * uiScale_, 0.0f))) {
+        if (remidy_imgui::metalButton("Discard", ImVec2(100.0f * uiScale_, 0.0f))) {
 #if defined(__ANDROID__)
             if (autosave_)
                 autosave_->discardPendingChanges();
@@ -1021,7 +1021,7 @@ void MainWindow::renderUnsavedProjectDialog() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(100.0f * uiScale_, 0.0f))) {
+        if (remidy_imgui::metalButton("Cancel", ImVec2(100.0f * uiScale_, 0.0f))) {
             closeRequested_ = false;
             postSaveAction_ = PostSaveAction::None;
             closeRequestHandled_ = true;
@@ -1042,18 +1042,18 @@ void MainWindow::renderNewProjectDialog() {
         ImGui::TextWrapped("The project has unsaved changes. Starting a new project discards them.");
         ImGui::Spacing();
 
-        if (ImGui::Button("Save Project", ImVec2(120.0f * uiScale_, 0.0f))) {
+        if (remidy_imgui::metalButton("Save Project", ImVec2(120.0f * uiScale_, 0.0f))) {
             postSaveAction_ = PostSaveAction::NewProject;
             handleSaveProject();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Discard", ImVec2(100.0f * uiScale_, 0.0f))) {
+        if (remidy_imgui::metalButton("Discard", ImVec2(100.0f * uiScale_, 0.0f))) {
             startNewProject();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(100.0f * uiScale_, 0.0f))) {
+        if (remidy_imgui::metalButton("Cancel", ImVec2(100.0f * uiScale_, 0.0f))) {
             postSaveAction_ = PostSaveAction::None;
             ImGui::CloseCurrentPopup();
         }
@@ -1102,9 +1102,9 @@ void MainWindow::renderAppSettingsWindow() {
         // Mode selector — only meaningful on desktop.
         ImGui::Text("Mode:");
         ImGui::SameLine();
-        ImGui::RadioButton("Server", &mcpMode_, 0);
+        remidy_imgui::metalRadioButton("Server", &mcpMode_, 0);
         ImGui::SameLine();
-        ImGui::RadioButton("Client", &mcpMode_, 1);
+        remidy_imgui::metalRadioButton("Client", &mcpMode_, 1);
         ImGui::Separator();
 #endif
 
@@ -1118,7 +1118,7 @@ void MainWindow::renderAppSettingsWindow() {
             ImGui::TextUnformatted("Relay URL");
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
             ImGui::InputText("##mcpRelayUrl", mcpRelayUrl_, sizeof(mcpRelayUrl_));
-            ImGui::Checkbox("Auto-reconnect", &mcpAutoReconnect_);
+            remidy_imgui::metalCheckbox("Auto-reconnect", &mcpAutoReconnect_);
         }
 
         ImGui::Separator();
@@ -1128,7 +1128,7 @@ void MainWindow::renderAppSettingsWindow() {
         }
 
         const bool running = mcpServer_ != nullptr;
-        if (ImGui::Button(running ? "Disconnect" : "Connect")) {
+        if (remidy_imgui::metalButton(running ? "Disconnect" : "Connect")) {
             if (running) {
                 mcpServer_.reset();
             } else {
@@ -1165,7 +1165,7 @@ void MainWindow::renderDeviceSettingsWindow() {
         auto* engine = uapmd_app::AppModel::instance().sequencer().engine();
         const auto workerCount = engine->audioWorkers().count();
         const auto workerLabel = workerCount == 0 ? std::string("Serial") : std::to_string(workerCount);
-        if (ImGui::BeginCombo("Audio Workers", workerLabel.c_str())) {
+        if (remidy_imgui::metalBeginCombo("Audio Workers", workerLabel.c_str())) {
             const auto cpuCount = std::thread::hardware_concurrency();
             // Worker-pool diagnostics currently have a fixed capacity of 32
             // workers plus the coordinator. Preserve that engine bound while
@@ -1192,7 +1192,7 @@ void MainWindow::renderDeviceSettingsWindow() {
         if (!audio_worker_settings_error_.empty())
             ImGui::TextWrapped("%s", audio_worker_settings_error_.c_str());
         bool stopOnDeadline = engine->audioWorkers().stopOnDeadline();
-        if (ImGui::Checkbox("Stop audio engine on deadline overrun", &stopOnDeadline))
+        if (remidy_imgui::metalCheckbox("Stop audio engine on deadline overrun", &stopOnDeadline))
             engine->audioWorkers().setStopOnDeadline(stopOnDeadline);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Off by default for this session. Late audio blocks are silenced until workers finish, then processing resumes automatically. Enable to require a manual restart after a worker deadline overrun. Overruns are always logged.");
@@ -1251,7 +1251,7 @@ void MainWindow::renderPlatformMidiConnections() {
                 ImGui::PushID(static_cast<int>(row));
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
-                if (ImGui::BeginCombo("##Port", portLabel(connection.portId).c_str())) {
+                if (remidy_imgui::metalBeginCombo("##Port", portLabel(connection.portId).c_str())) {
                     for (size_t option = 0; option < ports.size(); ++option) {
                         const auto& port = ports[option];
                         const bool selected = port.id == connection.portId;
@@ -1268,7 +1268,7 @@ void MainWindow::renderPlatformMidiConnections() {
                 }
 
                 ImGui::TableSetColumnIndex(1);
-                if (ImGui::BeginCombo("##Action", trackLabel(connection.trackId).c_str())) {
+                if (remidy_imgui::metalBeginCombo("##Action", trackLabel(connection.trackId).c_str())) {
                     if (UapmdSelectable("(close)", false))
                         disconnect(connection.portId, connection.trackId);
                     for (size_t option = 0; option < tracks.size(); ++option) {
@@ -1291,7 +1291,7 @@ void MainWindow::renderPlatformMidiConnections() {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             const auto portPreview = selectedPortId.empty() ? std::string("Select port") : portLabel(selectedPortId);
-            if (ImGui::BeginCombo("##NewPort", portPreview.c_str())) {
+            if (remidy_imgui::metalBeginCombo("##NewPort", portPreview.c_str())) {
                 for (size_t option = 0; option < ports.size(); ++option) {
                     const auto& port = ports[option];
                     ImGui::PushID(static_cast<int>(option));
@@ -1303,7 +1303,7 @@ void MainWindow::renderPlatformMidiConnections() {
                 ImGui::EndCombo();
             }
             ImGui::TableSetColumnIndex(1);
-            if (ImGui::BeginCombo("##NewAction", "(close)")) {
+            if (remidy_imgui::metalBeginCombo("##NewAction", "(close)")) {
                 for (size_t option = 0; option < tracks.size(); ++option) {
                     const auto& track = tracks[option];
                     ImGui::PushID(static_cast<int>(option));
@@ -1357,13 +1357,13 @@ void MainWindow::renderVirtualMidiDevicesWindow() {
         updateChildWindowSizeState(windowId);
         auto& appModel = uapmd_app::AppModel::instance();
         bool autoCreateDevices = appModel.autoCreateVirtualMidiDevices();
-        if (ImGui::Checkbox("Create virtual MIDI 2.0 devices automatically", &autoCreateDevices))
+        if (remidy_imgui::metalCheckbox("Create virtual MIDI 2.0 devices automatically", &autoCreateDevices))
             appModel.setAutoCreateVirtualMidiDevices(autoCreateDevices);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Create devices for subsequently instantiated plugins. Use Enable or Disable below for existing instances.");
-        const bool enableAll = ImGui::Button("Enable All");
+        const bool enableAll = remidy_imgui::metalButton("Enable All");
         ImGui::SameLine();
-        const bool disableAll = ImGui::Button("Disable All");
+        const bool disableAll = remidy_imgui::metalButton("Disable All");
         if (enableAll || disableAll)
             if (auto* host = appModel.sequencer().engine()->pluginHost())
                 for (const auto instanceId : host->instanceIds()) {
@@ -2273,18 +2273,18 @@ void MainWindow::renderLoadAutosaveDialog() {
 
     if (ImGui::BeginPopupModal(confirmTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("The current project has unsaved changes.\nLoading the autosave replaces it.");
-        if (ImGui::Button("Save Project")) {
+        if (remidy_imgui::metalButton("Save Project")) {
             postSaveAction_ = PostSaveAction::LoadFromAutosave;
             handleSaveProject();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Discard")) {
+        if (remidy_imgui::metalButton("Discard")) {
             startLoadAutosave();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
+        if (remidy_imgui::metalButton("Cancel")) {
             cancelLoadAutosave();
             ImGui::CloseCurrentPopup();
         }
@@ -2308,7 +2308,7 @@ void MainWindow::renderLoadAutosaveDialog() {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 340.0f * uiScale_);
         ImGui::TextUnformatted(autosave_load_error_.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::Button("OK")) {
+        if (remidy_imgui::metalButton("OK")) {
             autosave_load_error_.clear();
             ImGui::CloseCurrentPopup();
         }

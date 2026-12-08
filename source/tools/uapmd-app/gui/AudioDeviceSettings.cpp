@@ -1,4 +1,5 @@
 #include "AudioDeviceSettings.hpp"
+#include "SharedTheme.hpp"
 #include "ContextActions.hpp"
 
 
@@ -121,7 +122,7 @@ void AudioDeviceSettings::render() {
         inputDeviceLabel = inputDevices_[selectedInputDevice_].c_str();
     else if (selectedInputDevice_ == kInputDisabledIndex)
         inputDeviceLabel = "None";
-    if (ImGui::BeginCombo("Input Device", inputDeviceLabel)) {
+    if (remidy_imgui::metalBeginCombo("Input Device", inputDeviceLabel)) {
         if (UapmdSelectable("System Default", selectedInputDevice_ == -1)) {
             selectedInputDevice_ = -1;
             if (onDeviceChanged_)
@@ -152,7 +153,7 @@ void AudioDeviceSettings::render() {
     }
 
     // Output device selection
-    if (ImGui::BeginCombo("Output Device", selectedOutputDevice_ >= 0 && selectedOutputDevice_ < static_cast<int>(outputDevices_.size()) ? outputDevices_[selectedOutputDevice_].c_str() : "System Default")) {
+    if (remidy_imgui::metalBeginCombo("Output Device", selectedOutputDevice_ >= 0 && selectedOutputDevice_ < static_cast<int>(outputDevices_.size()) ? outputDevices_[selectedOutputDevice_].c_str() : "System Default")) {
         if (UapmdSelectable("System Default", selectedOutputDevice_ == -1)) {
             selectedOutputDevice_ = -1;
             if (onDeviceChanged_)
@@ -177,7 +178,7 @@ void AudioDeviceSettings::render() {
 
     if (platformProvidesAutoBufferSize_) {
         bool autoSelected = useAutoBufferSize_;
-        if (ImGui::Checkbox("Use Platform Buffer Size", &autoSelected)) {
+        if (remidy_imgui::metalCheckbox("Use Platform Buffer Size", &autoSelected)) {
             useAutoBufferSize_ = autoSelected;
             if (onDeviceChanged_)
                 onDeviceChanged_();
@@ -192,7 +193,7 @@ void AudioDeviceSettings::render() {
         ? std::to_string(availableBufferSizes_[selectedBufferSizeIndex_])
         : "Unknown";
 
-    if (ImGui::BeginCombo("Buffer Size", bufferSizeLabel.c_str())) {
+    if (remidy_imgui::metalBeginCombo("Buffer Size", bufferSizeLabel.c_str())) {
         for (size_t i = 0; i < availableBufferSizes_.size(); i++) {
             bool isSelected = (selectedBufferSizeIndex_ == static_cast<int>(i));
             std::string label = std::to_string(availableBufferSizes_[i]);
@@ -218,7 +219,7 @@ void AudioDeviceSettings::render() {
         ? std::to_string(inputAvailableSampleRates_[selectedInputSampleRateIndex_]) + " Hz"
         : "No sample rates available";
 
-    if (ImGui::BeginCombo("Input Sample Rate", inputSampleRateLabel.c_str())) {
+    if (remidy_imgui::metalBeginCombo("Input Sample Rate", inputSampleRateLabel.c_str())) {
         for (size_t i = 0; i < inputAvailableSampleRates_.size(); i++) {
             bool isSelected = (selectedInputSampleRateIndex_ == static_cast<int>(i));
             std::string label = std::to_string(inputAvailableSampleRates_[i]) + " Hz";
@@ -241,7 +242,7 @@ void AudioDeviceSettings::render() {
         ? std::to_string(outputAvailableSampleRates_[selectedOutputSampleRateIndex_]) + " Hz"
         : "No sample rates available";
 
-    if (ImGui::BeginCombo("Output Sample Rate", outputSampleRateLabel.c_str())) {
+    if (remidy_imgui::metalBeginCombo("Output Sample Rate", outputSampleRateLabel.c_str())) {
         for (size_t i = 0; i < outputAvailableSampleRates_.size(); i++) {
             bool isSelected = (selectedOutputSampleRateIndex_ == static_cast<int>(i));
             std::string label = std::to_string(outputAvailableSampleRates_[i]) + " Hz";

@@ -1,4 +1,5 @@
 #include "JsfxResourcesWindow.hpp"
+#include "SharedTheme.hpp"
 
 #if UAPMD_HAS_JSFX
 
@@ -314,7 +315,7 @@ namespace uapmd_app {
                               "to copy them in as they are.");
 
         ImGui::BeginDisabled(pick_in_flight_ || busy_ || !canCopy);
-        if (ImGui::Button("Copy in files or a .zip..."))
+        if (remidy_imgui::metalButton("Copy in files or a .zip..."))
             beginFileImport();
         ImGui::EndDisabled();
 
@@ -328,7 +329,7 @@ namespace uapmd_app {
         ImGui::SeparatorText("Where effects are looked for");
 
         ImGui::BeginDisabled(pick_in_flight_ || busy_ || !provider);
-        if (ImGui::Button(folderButtonLabel(foldersArePlaces)))
+        if (remidy_imgui::metalButton(folderButtonLabel(foldersArePlaces)))
             beginFolderPick();
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -350,7 +351,7 @@ namespace uapmd_app {
         if (!registered_folders_.empty()) {
             ImGui::SameLine();
             ImGui::BeginDisabled(pick_in_flight_ || busy_);
-            if (ImGui::Button("Re-read registered folders"))
+            if (remidy_imgui::metalButton("Re-read registered folders"))
                 syncRegisteredFolders();
             ImGui::EndDisabled();
         }
@@ -378,7 +379,7 @@ namespace uapmd_app {
             report("Removed a registered folder. Looking again for effects...", false);
         }
 
-        if (ImGui::Checkbox("Also look in this platform's usual locations", &use_defaults_))
+        if (remidy_imgui::metalCheckbox("Also look in this platform's usual locations", &use_defaults_))
             applyToFormat();
 
         const auto defaults = jsfx->defaultSearchPaths();
@@ -413,7 +414,7 @@ namespace uapmd_app {
             "Show every script",
         };
         ImGui::SetNextItemWidth(220 * ImGui::GetFontSize() / 13.0f);
-        if (ImGui::Combo("Duplicate scripts", &duplicate_listing_, duplicateListings,
+        if (remidy_imgui::metalCombo("Duplicate scripts", &duplicate_listing_, duplicateListings,
                          static_cast<int>(std::size(duplicateListings)))) {
             const auto policy = duplicate_listing_ == 0
                     ? uapmd_jsfx::JsfxDuplicateListing::PreferLatestVersion

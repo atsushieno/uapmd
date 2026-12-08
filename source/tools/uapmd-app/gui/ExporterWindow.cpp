@@ -1,4 +1,5 @@
 #include "ExporterWindow.hpp"
+#include "SharedTheme.hpp"
 
 #include <cstring>
 
@@ -59,7 +60,7 @@ void ExporterWindow::render(float uiScale) {
     if (pathEdited)
         state_.outputHandle.reset();
     ImGui::SameLine();
-    if (ImGui::Button("Browse...")) {
+    if (remidy_imgui::metalButton("Browse...")) {
         std::vector<uapmd::DocumentFilter> filters{
             {"WAV", {}, {"*.wav"}},
             {"All Files", {}, {"*"}}
@@ -90,22 +91,22 @@ void ExporterWindow::render(float uiScale) {
     bool loop = state_.rangeMode == RenderDialogState::RangeMode::LoopRegion;
     bool custom = state_.rangeMode == RenderDialogState::RangeMode::Custom;
 
-    if (ImGui::RadioButton("Entire Project", entire))
+    if (remidy_imgui::metalRadioButton("Entire Project", entire))
         state_.rangeMode = RenderDialogState::RangeMode::EntireProject;
 
     if (state_.hasLoopRange) {
-        if (ImGui::RadioButton("Loop Region", loop))
+        if (remidy_imgui::metalRadioButton("Loop Region", loop))
             state_.rangeMode = RenderDialogState::RangeMode::LoopRegion;
         ImGui::SameLine();
         ImGui::TextDisabled("(%.2f s → %.2f s)", state_.loopStartSeconds, state_.loopEndSeconds);
     } else {
         ImGui::BeginDisabled();
         bool disabledLoop = false;
-        ImGui::RadioButton("Loop Region", disabledLoop);
+        remidy_imgui::metalRadioButton("Loop Region", disabledLoop);
         ImGui::EndDisabled();
     }
 
-    if (ImGui::RadioButton("Custom", custom))
+    if (remidy_imgui::metalRadioButton("Custom", custom))
         state_.rangeMode = RenderDialogState::RangeMode::Custom;
 
     if (state_.rangeMode == RenderDialogState::RangeMode::Custom) {
@@ -134,9 +135,9 @@ void ExporterWindow::render(float uiScale) {
         "Guard / Silence Stop (offline only)",
         "Latency Fallback",
     };
-    if (ImGui::Combo("Infinite Tail", &infiniteTailPolicy, infiniteTailPolicyItems, IM_ARRAYSIZE(infiniteTailPolicyItems)))
+    if (remidy_imgui::metalCombo("Infinite Tail", &infiniteTailPolicy, infiniteTailPolicyItems, IM_ARRAYSIZE(infiniteTailPolicyItems)))
         state_.infiniteTailPolicy = static_cast<uapmd::OfflineInfiniteTailPolicy>(infiniteTailPolicy);
-    ImGui::Checkbox("Stop after silence", &state_.silenceStopEnabled);
+    remidy_imgui::metalCheckbox("Stop after silence", &state_.silenceStopEnabled);
     if (state_.silenceStopEnabled) {
         ImGui::InputDouble("Hold Length (s)", &state_.silenceHoldSeconds, 0.5, 1.0, "%.1f");
         if (state_.silenceHoldSeconds < 0.0)
@@ -147,7 +148,7 @@ void ExporterWindow::render(float uiScale) {
     ImGui::Separator();
     if (!status.message.empty())
         ImGui::TextWrapped("%s", status.message.c_str());
-    ImGui::ProgressBar(static_cast<float>(status.progress), ImVec2(-FLT_MIN, 0.0f));
+    remidy_imgui::metalProgressBar(static_cast<float>(status.progress), ImVec2(-FLT_MIN, 0.0f));
 
     bool canStart = !status.running && state_.outputPath[0] != '\0';
     if (state_.rangeMode == RenderDialogState::RangeMode::EntireProject && !bounds.hasContent)
@@ -157,7 +158,7 @@ void ExporterWindow::render(float uiScale) {
 
     if (!canStart)
         ImGui::BeginDisabled();
-    if (ImGui::Button("Start Render")) {
+    if (remidy_imgui::metalButton("Start Render")) {
         uapmd_app::AppModel::RenderToFileSettings settings{};
         settings.outputPath = std::filesystem::path(state_.outputPath.data());
         settings.outputHandle = state_.outputHandle;
@@ -197,11 +198,11 @@ void ExporterWindow::render(float uiScale) {
 
     ImGui::SameLine();
     if (status.running) {
-        if (ImGui::Button("Cancel")) {
+        if (remidy_imgui::metalButton("Cancel")) {
             app.cancelRenderToFile();
         }
     } else if (status.completed) {
-        if (ImGui::Button("Dismiss")) {
+        if (remidy_imgui::metalButton("Dismiss")) {
             app.clearCompletedRenderStatus();
         }
     }

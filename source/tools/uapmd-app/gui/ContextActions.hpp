@@ -1,6 +1,7 @@
 #pragma once
 
 #include <imgui.h>
+#include "SharedTheme.hpp"
 #include <imgui_internal.h>
 
 namespace uapmd_app_gui {
@@ -8,7 +9,7 @@ namespace uapmd_app_gui {
 inline bool contextActionButton(const char* label, const ImVec2& size = ImVec2(0.0f, 0.0f), const char* tooltip = nullptr)
 {
     ImGui::SetNextItemAllowOverlap();
-    const bool clicked = ImGui::Button(label, size);
+    const bool clicked = remidy_imgui::metalButton(label, size);
     if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem))
         ImGui::SetTooltip("%s", tooltip);
     return clicked;

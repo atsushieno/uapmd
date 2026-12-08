@@ -1,4 +1,5 @@
 #include "AudioImportWindow.hpp"
+#include "SharedTheme.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -83,7 +84,7 @@ void AudioImportWindow::render(float /*uiScale*/) {
     if (separators.empty()) {
         ImGui::TextWrapped(
             "No stem separation addin is enabled. Enable one (such as Demucs) in the Addin Manager.");
-        if (ImGui::Button("Close"))
+        if (remidy_imgui::metalButton("Close"))
             hide();
         ImGui::End();
         // A run that finished just before its addin was disabled still has a
@@ -110,7 +111,7 @@ void AudioImportWindow::render(float /*uiScale*/) {
         if (statusSnapshot.running)
             ImGui::BeginDisabled();
         ImGui::TextUnformatted("Separator");
-        if (ImGui::BeginCombo("##SplitSeparator", std::string(separator->name()).c_str())) {
+        if (remidy_imgui::metalBeginCombo("##SplitSeparator", std::string(separator->name()).c_str())) {
             for (auto* candidate : separators) {
                 if (!candidate)
                     continue;
@@ -129,7 +130,7 @@ void AudioImportWindow::render(float /*uiScale*/) {
     ImGui::TextUnformatted("Audio File");
     ImGui::InputText("##SplitAudioPath", state_.audioPath.data(), state_.audioPath.size());
     ImGui::SameLine();
-    if (ImGui::Button("Browse Audio...")) {
+    if (remidy_imgui::metalButton("Browse Audio...")) {
         browseForAudioFile();
     }
 
@@ -137,7 +138,7 @@ void AudioImportWindow::render(float /*uiScale*/) {
         ImGui::TextUnformatted(modelSpec.label.c_str());
         ImGui::InputText("##SplitModelPath", state_.modelPath.data(), state_.modelPath.size());
         ImGui::SameLine();
-        if (ImGui::Button("Browse Model...")) {
+        if (remidy_imgui::metalButton("Browse Model...")) {
             browseForModelFile(modelSpec);
         }
     }
@@ -145,12 +146,12 @@ void AudioImportWindow::render(float /*uiScale*/) {
     ImGui::Separator();
     if (!statusSnapshot.message.empty())
         ImGui::TextWrapped("%s", statusSnapshot.message.c_str());
-    ImGui::ProgressBar(statusSnapshot.progress, ImVec2(-FLT_MIN, 0.0f));
+    remidy_imgui::metalProgressBar(statusSnapshot.progress, ImVec2(-FLT_MIN, 0.0f));
 
     bool canStart = !statusSnapshot.running && hasPathsReady(modelSpec);
     if (!canStart)
         ImGui::BeginDisabled();
-    if (ImGui::Button("Start Import")) {
+    if (remidy_imgui::metalButton("Start Import")) {
         startImportJob(*separator);
     }
     if (!canStart)
@@ -158,11 +159,11 @@ void AudioImportWindow::render(float /*uiScale*/) {
 
     ImGui::SameLine();
     if (statusSnapshot.running) {
-        if (ImGui::Button("Cancel")) {
+        if (remidy_imgui::metalButton("Cancel")) {
             requestCancelActiveJob();
         }
     } else {
-        if (ImGui::Button("Close")) {
+        if (remidy_imgui::metalButton("Close")) {
             hide();
         }
     }
