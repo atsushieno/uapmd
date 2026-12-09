@@ -39,14 +39,20 @@ public:
     void refreshParametersForInstance(int32_t instanceId);
 
 private:
+    enum KeyboardDragMode {
+        KEYBOARD_DRAG_SWITCH_NOTES,
+        KEYBOARD_DRAG_CONTROLLER,
+        KEYBOARD_DRAG_PER_NOTE_CONTROLLER
+    };
+
     struct DetailsWindowState {
         remidy_imgui::MidiKeyboard midiKeyboard;
         ParameterList parameterList;
         bool visible = false;
         std::vector<uapmd_plugin_hosting::PresetsMetadata> presets;
         int selectedPreset = -1;
-        float pitchBendValue = 0.0f; // -1..1 UI range
-        float channelPressureValue = 0.0f; // 0..1 UI range
+        int keyboardDragMode = 0; // KeyboardDragMode
+        bool channelExpressionSent = false; // channel pitchbend/pressure must be reset at note-off
         uapmd::EventListenerId parameterListenerId = 0; // For parameter update events
         uapmd::EventListenerId metadataListenerId = 0; // For parameter metadata refresh events
     };

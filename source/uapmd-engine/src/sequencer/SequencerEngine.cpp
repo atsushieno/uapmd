@@ -662,6 +662,8 @@ namespace uapmd {
         void sendNoteOff(int32_t instanceId, int32_t note) override;
         void sendPitchBend(int32_t instanceId, float normalizedValue) override;
         void sendChannelPressure(int32_t instanceId, float pressure) override;
+        void sendPerNotePitchBend(int32_t instanceId, int32_t note, float normalizedValue) override;
+        void sendPolyPressure(int32_t instanceId, int32_t note, float pressure) override;
 
         void setParameterValue(int32_t instanceId, int32_t index, double value) override;
 
@@ -3978,6 +3980,36 @@ namespace uapmd {
         float clamped = std::clamp(pressure, 0.0f, 1.0f);
         uint32_t pressureValue = static_cast<uint32_t>(clamped * 4294967295.0f);
         auto ump = umppi::UmpFactory::midi2CAf(0, 0, pressureValue);
+        umps[0] = static_cast<uapmd_ump_t>(ump >> 32);
+        umps[1] = static_cast<uapmd_ump_t>(ump & 0xFFFFFFFFu);
+        enqueueUmp(instanceId, umps, sizeof(umps), 0);
+    }
+
+    void SequencerEngineImpl::sendPerNotePitchBend(int32_t instanceId, int32_t note, float normalizedValue) {
+        if (!isOnTrackFreezeRenderStepThread() &&
+            frozen_track_manager_->isInstanceBusy(instanceId))
+            return;
+        if (note < 0 || note > 127)
+            return;
+        uapmd_ump_t umps[2];
+        float clamped = std::clamp((normalizedValue + 1.0f) * 0.5f, 0.0f, 1.0f);
+        uint32_t pitchValue = static_cast<uint32_t>(clamped * 4294967295.0f);
+        auto ump = umppi::UmpFactory::midi2PerNotePitchBendDirect(0, 0, static_cast<uint8_t>(note), pitchValue);
+        umps[0] = static_cast<uapmd_ump_t>(ump >> 32);
+        umps[1] = static_cast<uapmd_ump_t>(ump & 0xFFFFFFFFu);
+        enqueueUmp(instanceId, umps, sizeof(umps), 0);
+    }
+
+    void SequencerEngineImpl::sendPolyPressure(int32_t instanceId, int32_t note, float pressure) {
+        if (!isOnTrackFreezeRenderStepThread() &&
+            frozen_track_manager_->isInstanceBusy(instanceId))
+            return;
+        if (note < 0 || note > 127)
+            return;
+        uapmd_ump_t umps[2];
+        float clamped = std::clamp(pressure, 0.0f, 1.0f);
+        uint32_t pressureValue = static_cast<uint32_t>(clamped * 4294967295.0f);
+        auto ump = umppi::UmpFactory::midi2PAf(0, 0, static_cast<uint8_t>(note), pressureValue);
         umps[0] = static_cast<uapmd_ump_t>(ump >> 32);
         umps[1] = static_cast<uapmd_ump_t>(ump & 0xFFFFFFFFu);
         enqueueUmp(instanceId, umps, sizeof(umps), 0);

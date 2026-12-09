@@ -90,11 +90,38 @@ void InstanceDetails::showWindow(int32_t instanceId) {
 
         state.midiKeyboard.setOctaveRange(3, 4);
         state.midiKeyboard.setKeyEventCallback([this, instanceId](int note, int, bool isPressed) {
-            auto& seq = uapmd_app::AppModel::instance().sequencer();
+            auto* engine = uapmd_app::AppModel::instance().sequencer().engine();
             if (isPressed) {
-                seq.engine()->sendNoteOn(instanceId, note);
+                engine->sendNoteOn(instanceId, note);
+                return;
+            }
+            engine->sendNoteOff(instanceId, note);
+            auto windowIt = windows_.find(instanceId);
+            if (windowIt != windows_.end() && windowIt->second.channelExpressionSent) {
+                windowIt->second.channelExpressionSent = false;
+                engine->sendPitchBend(instanceId, 0.0f);
+                engine->sendChannelPressure(instanceId, 0.0f);
+            }
+        });
+        state.midiKeyboard.setExpressionCallback([this, instanceId](remidy_imgui::MidiKeyboard::ExpressionAxis axis, int note, float value) {
+            auto windowIt = windows_.find(instanceId);
+            if (windowIt == windows_.end())
+                return;
+            auto* engine = uapmd_app::AppModel::instance().sequencer().engine();
+            const bool horizontal = axis == remidy_imgui::MidiKeyboard::ExpressionAxis::Horizontal;
+            // Dragging down from the press point raises pressure; dragging up leaves it at zero.
+            const float pressure = std::clamp(value, 0.0f, 1.0f);
+            if (windowIt->second.keyboardDragMode == KEYBOARD_DRAG_PER_NOTE_CONTROLLER) {
+                if (horizontal)
+                    engine->sendPerNotePitchBend(instanceId, note, value);
+                else
+                    engine->sendPolyPressure(instanceId, note, pressure);
             } else {
-                seq.engine()->sendNoteOff(instanceId, note);
+                windowIt->second.channelExpressionSent = true;
+                if (horizontal)
+                    engine->sendPitchBend(instanceId, value);
+                else
+                    engine->sendChannelPressure(instanceId, pressure);
             }
         });
 
@@ -416,23 +443,15 @@ void InstanceDetails::render(const RenderContext& context) {
                     refreshPresets(instanceId, detailsState);
                 }
 
+                static const char* dragModeLabels[] = {"Switch notes", "Controller", "Per-note controller"};
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Pitchbend:");
+                ImGui::TextUnformatted("Drag:");
                 ImGui::SameLine();
-                ImGui::SetNextItemWidth(140.0f);
-                if (remidy_imgui::metalSliderFloat("##Pitchbend", &detailsState.pitchBendValue,
-                                       -1.0f, 1.0f, "%.2f", ImGuiSliderFlags_NoInput)) {
-                    sequencer.engine()->sendPitchBend(instanceId, detailsState.pitchBendValue);
-                }
-                ImGui::SameLine();
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Chan.Pressure:");
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(150.0f);
-                if (remidy_imgui::metalSliderFloat("##ChanPressure", &detailsState.channelPressureValue,
-                                       0.0f, 1.0f, "%.2f", ImGuiSliderFlags_NoInput)) {
-                    sequencer.engine()->sendChannelPressure(instanceId, detailsState.channelPressureValue);
-                }
+                ImGui::SetNextItemWidth(180.0f);
+                remidy_imgui::metalCombo("##KeyboardDragMode", &detailsState.keyboardDragMode,
+                                         dragModeLabels, IM_ARRAYSIZE(dragModeLabels));
+                detailsState.midiKeyboard.setExpressionDragEnabled(detailsState.keyboardDragMode != KEYBOARD_DRAG_SWITCH_NOTES);
+                detailsState.midiKeyboard.setExpressionDragRange(80.0f * (context.uiScale > 0.0f ? context.uiScale : 1.0f));
                 detailsState.midiKeyboard.render();
                 ImGui::Separator();
 

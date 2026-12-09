@@ -33,6 +33,22 @@ void MidiKeyboard::setKeyEventCallback(std::function<void(int note, int velocity
     onKeyEvent_ = callback;
 }
 
+void MidiKeyboard::setExpressionDragEnabled(bool enabled) {
+    if (expressionDragEnabled_ == enabled)
+        return;
+    releaseAllKeys();
+    mouseDownKey_ = -1;
+    expressionDragEnabled_ = enabled;
+}
+
+void MidiKeyboard::setExpressionDragRange(float pixels) {
+    expressionDragRange_ = std::max(1.0f, pixels);
+}
+
+void MidiKeyboard::setExpressionCallback(std::function<void(ExpressionAxis axis, int note, float value)> callback) {
+    onExpression_ = callback;
+}
+
 void MidiKeyboard::shiftOctave(int delta) {
     if (delta == 0) {
         return;
@@ -119,9 +135,27 @@ void MidiKeyboard::render() {
         }
     }
 
+    bool inKeyArea = relativeX >= 0.0f && relativeX < keyboardWidth &&
+                     relativeY >= 0.0f && relativeY < whiteKeyHeight_;
+
     // Handle mouse input for keys
-    if (isHovered && relativeX >= 0.0f && relativeX < keyboardWidth &&
-        relativeY >= 0.0f && relativeY < whiteKeyHeight_) {
+    if (expressionDragEnabled_) {
+        if (mouseDownKey_ == -1) {
+            int pressedNote = (isHovered && mouseClicked && inKeyArea) ? getNoteFromPosition(relativeX, relativeY) : -1;
+            if (pressedNote != -1) {
+                dragOrigin_ = mousePos;
+                lastExpressionX_ = 0.0f;
+                lastExpressionY_ = 0.0f;
+                pressKey(pressedNote);
+                mouseDownKey_ = pressedNote;
+            }
+        } else if (!mouseDown) {
+            releaseKey(mouseDownKey_);
+            mouseDownKey_ = -1;
+        } else {
+            handleExpressionDrag(mousePos);
+        }
+    } else if (isHovered && inKeyArea) {
         int hoveredNote = getNoteFromPosition(relativeX, relativeY);
 
         if (mouseDown && hoveredNote != -1) {
@@ -268,6 +302,21 @@ const char* MidiKeyboard::getNoteName(int note) {
 void MidiKeyboard::handleKeyEvent(int note, bool isPressed, int velocity) {
     if (onKeyEvent_) {
         onKeyEvent_(note, velocity, isPressed);
+    }
+}
+
+void MidiKeyboard::handleExpressionDrag(ImVec2 mousePos) {
+    const float x = std::clamp((mousePos.x - dragOrigin_.x) / expressionDragRange_, -1.0f, 1.0f);
+    const float y = std::clamp((mousePos.y - dragOrigin_.y) / expressionDragRange_, -1.0f, 1.0f);
+    if (x != lastExpressionX_) {
+        lastExpressionX_ = x;
+        if (onExpression_)
+            onExpression_(ExpressionAxis::Horizontal, mouseDownKey_, x);
+    }
+    if (y != lastExpressionY_) {
+        lastExpressionY_ = y;
+        if (onExpression_)
+            onExpression_(ExpressionAxis::Vertical, mouseDownKey_, y);
     }
 }
 

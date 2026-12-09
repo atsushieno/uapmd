@@ -13,6 +13,11 @@ namespace remidy_imgui {
             bool isPressed;
         };
 
+        enum class ExpressionAxis {
+            Horizontal,
+            Vertical
+        };
+
     private:
         int octaveStart_ = 4; // C4 as starting octave
         int numOctaves_ = 2;  // Show 2 octaves by default
@@ -26,6 +31,13 @@ namespace remidy_imgui {
         int highlightedKey_ = -1;
 
         std::function<void(int note, int velocity, bool isPressed)> onKeyEvent_;
+
+        bool expressionDragEnabled_ = false;
+        float expressionDragRange_ = 80.0f;
+        ImVec2 dragOrigin_{};
+        float lastExpressionX_ = 0.0f;
+        float lastExpressionY_ = 0.0f;
+        std::function<void(ExpressionAxis axis, int note, float value)> onExpression_;
 
         struct KeyInfo {
             int note;
@@ -43,6 +55,10 @@ namespace remidy_imgui {
         void setKeySize(float width, float whiteHeight, float blackHeight);
         void setFontScale(float scale);
         void setKeyEventCallback(std::function<void(int note, int velocity, bool isPressed)> callback);
+        // When enabled, dragging a held key reports -1..1 offsets from the press point instead of changing notes.
+        void setExpressionDragEnabled(bool enabled);
+        void setExpressionDragRange(float pixels);
+        void setExpressionCallback(std::function<void(ExpressionAxis axis, int note, float value)> callback);
         void shiftOctave(int delta);
         int octaveStart() const { return octaveStart_; }
         int numOctaves() const { return numOctaves_; }
@@ -59,5 +75,6 @@ namespace remidy_imgui {
         bool isBlackKey(int note);
         const char* getNoteName(int note);
         void handleKeyEvent(int note, bool isPressed, int velocity = 100);
+        void handleExpressionDrag(ImVec2 mousePos);
     };
 }
