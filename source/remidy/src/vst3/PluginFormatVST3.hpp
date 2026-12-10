@@ -227,6 +227,7 @@ namespace remidy {
             std::vector<PluginParameter*>& perNoteControllers(PerNoteControllerContextTypes types, PerNoteControllerContext context) override;
             StatusCode setParameter(uint32_t index, double value) override;
             StatusCode enqueueParameterRT(uint32_t index, double value, uint64_t timestamp) override;
+            StatusCode enqueueMappedControllerRT(ParamID id, double normalized, uint64_t timestamp);
             StatusCode getParameter(uint32_t index, double *value) override;
             StatusCode setPerNoteController(PerNoteControllerContext context, uint32_t index, double value) override;
             StatusCode enqueuePerNoteControllerRT(PerNoteControllerContext context, uint32_t index, double value, uint64_t timestamp) override;
@@ -247,6 +248,7 @@ namespace remidy {
             void setProgramChange(uint4_t group, uint4_t channel, uint7_t flags, uint7_t program, uint7_t bankMSB,
                                   uint7_t bankLSB);
         private:
+            bool addNormalizedPointRT(ParamID id, double normalized, uint64_t timestamp);
             void clearNoteExpressionInfo(uint32_t group, uint32_t channel);
             const NoteExpressionTypeInfo* resolveNoteExpressionInfo(uint32_t group, uint32_t channel, uint32_t index);
         };

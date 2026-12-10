@@ -98,7 +98,7 @@ void remidy::PluginInstanceVST3::VST3UmpInputDispatcher::onAC(remidy::uint4_t gr
     }
 
     if (mappingFound) {
-        owner->parameters()->enqueueParameterRT(id, value, timestamp());
+        static_cast<PluginInstanceVST3::ParameterSupport*>(owner->parameters())->enqueueMappedControllerRT(id, value, timestamp());
     }
     // If no mapping found, UAPMD handles AC-to-parameter mappings
 }
@@ -112,8 +112,8 @@ void remidy::PluginInstanceVST3::VST3UmpInputDispatcher::onPNAC(remidy::uint4_t 
 
 void remidy::PluginInstanceVST3::VST3UmpInputDispatcher::onCC(remidy::uint4_t group, remidy::uint4_t channel, remidy::uint7_t index,
                                                                    uint32_t data) {
-    // parameter change, use cached MIDI mappings to resolve index, or directly use it as parameter ID.
-    ParamID id = index;
+    // parameter change, use cached MIDI mappings to resolve the parameter ID.
+    ParamID id = 0;
     double value = (double) data / UINT32_MAX;
     bool mappingFound = false;
 
@@ -157,12 +157,8 @@ void remidy::PluginInstanceVST3::VST3UmpInputDispatcher::onCC(remidy::uint4_t gr
         }
     }
 
-    if (!mappingFound) {
-        // No cached mapping found - directly use CC index as parameter ID
-        Logger::global()->logInfo("VST3 MIDI mapping does not give any mapping to CC index %d. Directly using it as a parameter Id.", index);
-    }
-
-    owner->parameters()->enqueueParameterRT(id, value, timestamp());
+    if (mappingFound)
+        static_cast<PluginInstanceVST3::ParameterSupport*>(owner->parameters())->enqueueMappedControllerRT(id, value, timestamp());
 }
 
 void remidy::PluginInstanceVST3::VST3UmpInputDispatcher::onProgramChange(remidy::uint4_t group, remidy::uint4_t channel, remidy::uint7_t flags,
@@ -195,7 +191,7 @@ void remidy::PluginInstanceVST3::VST3UmpInputDispatcher::onRC(remidy::uint4_t gr
     }
 
     if (mappingFound) {
-        owner->parameters()->enqueueParameterRT(id, value, timestamp());
+        static_cast<PluginInstanceVST3::ParameterSupport*>(owner->parameters())->enqueueMappedControllerRT(id, value, timestamp());
     }
 }
 
@@ -250,12 +246,8 @@ void remidy::PluginInstanceVST3::VST3UmpInputDispatcher::onPitchBend(remidy::uin
         }
     }
 
-    if (!mappingFound) {
-        // No cached mapping found - UAPMD handles pitch bend
-        return;
-    }
-
-    owner->parameters()->enqueueParameterRT(id, value, timestamp());
+    if (mappingFound)
+        static_cast<PluginInstanceVST3::ParameterSupport*>(owner->parameters())->enqueueMappedControllerRT(id, value, timestamp());
 }
 
 void remidy::PluginInstanceVST3::VST3UmpInputDispatcher::onPressure(remidy::uint4_t group, remidy::uint4_t channel,
@@ -297,7 +289,7 @@ void remidy::PluginInstanceVST3::VST3UmpInputDispatcher::onPressure(remidy::uint
         }
 
         if (mappingFound) {
-            owner->parameters()->enqueueParameterRT(id, value, timestamp());
+            static_cast<PluginInstanceVST3::ParameterSupport*>(owner->parameters())->enqueueMappedControllerRT(id, value, timestamp());
         }
         // If no mapping found, channel aftertouch is ignored
     } else {

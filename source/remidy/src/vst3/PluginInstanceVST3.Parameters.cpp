@@ -177,33 +177,46 @@ remidy::StatusCode remidy::PluginInstanceVST3::ParameterSupport::setParameter(ui
     return StatusCode::OK;
 }
 
-remidy::StatusCode remidy::PluginInstanceVST3::ParameterSupport::enqueueParameterRT(uint32_t index, double value, uint64_t timestamp) {
+bool remidy::PluginInstanceVST3::ParameterSupport::addNormalizedPointRT(ParamID id, double normalized, uint64_t timestamp) {
     // use IParameterChanges.
     const auto sampleOffset = static_cast<int32_t>(timestamp);
     auto pvc = owner->processDataInputParameterChanges.asInterface();
+    int32_t i = 0;
+    IParamValueQueue* q{nullptr};
+    for (int32_t n = pvc->getParameterCount(); i < n; i++) {
+        auto candidate = pvc->getParameterData(i);
+        if (candidate && candidate->getParameterId() == id) {
+            q = candidate;
+            break;
+        }
+    }
+    if (!q)
+        // It is an RT-safe operation, right?
+        q = pvc->addParameterData(id, i);
+    return q && q->addPoint(sampleOffset, normalized, i) == kResultOk;
+}
+
+remidy::StatusCode remidy::PluginInstanceVST3::ParameterSupport::enqueueParameterRT(uint32_t index, double value, uint64_t timestamp) {
     if (index >= parameter_ids.size())
         return StatusCode::INVALID_PARAMETER_OPERATION;
     const ParamID id = parameter_ids[index];
 
     // Convert plain value to normalized for VST3
     auto normalized = owner->controller->plainParamToNormalized(id, value);
+    if (!addNormalizedPointRT(id, normalized, timestamp))
+        return StatusCode::INVALID_PARAMETER_OPERATION;
+    // Notify parameter change event listeners (e.g., UMP output mapper)
+    parameterChangeEvent().notify(index, value);
+    return StatusCode::OK;
+}
 
-    int32_t i = 0;
-    IParamValueQueue* q{nullptr};
-    for (int32_t n = pvc->getParameterCount(); i < n; i++) {
-        q = pvc->getParameterData(i);
-        if (q->getParameterId() == id)
-            break;
-    }
-    if (!q)
-        // It is an RT-safe operation, right?
-        q = pvc->addParameterData(id, i);
-    if (q && q->addPoint(sampleOffset, normalized, i) == kResultOk) {
-        // Notify parameter change event listeners (e.g., UMP output mapper)
-        parameterChangeEvent().notify(index, value);
-        return StatusCode::OK;
-    }
-    return StatusCode::INVALID_PARAMETER_OPERATION;
+remidy::StatusCode remidy::PluginInstanceVST3::ParameterSupport::enqueueMappedControllerRT(ParamID id, double normalized, uint64_t timestamp) {
+    // IMidiMapping(2) yields a ParamID that receives the controller value as a normalized parameter change.
+    if (!addNormalizedPointRT(id, normalized, timestamp))
+        return StatusCode::INVALID_PARAMETER_OPERATION;
+    if (auto index = indexForParamId(id); index.has_value())
+        parameterChangeEvent().notify(index.value(), owner->controller->normalizedParamToPlain(id, normalized));
+    return StatusCode::OK;
 }
 
 remidy::StatusCode remidy::PluginInstanceVST3::ParameterSupport::setPerNoteController(PerNoteControllerContext context, uint32_t index, double value) {
