@@ -251,9 +251,16 @@ namespace remidy {
         }
 
         // FIXME: we need decent support for event buses
+        for (auto& dialects : owner->input_note_port_dialects)
+            dialects.store(0, std::memory_order_release);
         if (plugin && plugin->canUseNotePorts()) {
             ret.numEventIn = plugin->notePortsCount(true);
             ret.numEventOut = plugin->notePortsCount(false);
+            for (uint32_t i = 0; i < ret.numEventIn && i < owner->input_note_port_dialects.size(); i++) {
+                clap_note_port_info_t info{};
+                if (plugin->notePortsGet(i, true, &info))
+                    owner->input_note_port_dialects[i].store(info.supported_dialects, std::memory_order_release);
+            }
         }
         busesInfo = ret;
     }

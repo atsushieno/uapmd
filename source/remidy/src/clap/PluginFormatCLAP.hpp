@@ -198,6 +198,7 @@ namespace remidy {
             std::array<double, 16 * 128> note_tuning_offsets{};
 
             void addTuningExpression(remidy::uint4_t group, remidy::uint4_t channel, remidy::uint7_t note, double semitones);
+            void addMidiChannelMessage(remidy::uint4_t group, remidy::uint4_t channel, uint8_t statusNibble, uint8_t midi2Index, uint32_t midi2Data, uint8_t midi1Data1, uint8_t midi1Data2);
 
         public:
             explicit CLAPUmpInputDispatcher(PluginInstanceCLAP* owner) : owner(owner) {}
@@ -306,6 +307,8 @@ namespace remidy {
 
         std::unique_ptr<clap::helpers::EventList> events_in{};
         std::unique_ptr<clap::helpers::EventList> events_out{};
+        // supported_dialects of each input note port (indexed by port = UMP group); 0 when the port does not exist.
+        std::array<std::atomic<uint32_t>, 16> input_note_port_dialects{};
         AudioBuses* audio_buses{};
         ParameterSupport* _parameters{};
         PluginStateSupport* _states{};
