@@ -40,9 +40,17 @@ public:
             observed, observed + 1, std::memory_order_acquire, std::memory_order_relaxed);
     }
     void close() { state_.fetch_or(CLOSED, std::memory_order_acq_rel); }
-    void leave() { state_.fetch_sub(1, std::memory_order_acq_rel); }
+    void leave(bool wakeOfflineWaiter = false) {
+        const auto before = state_.fetch_sub(1, std::memory_order_acq_rel);
+        if (wakeOfflineWaiter && (before & FLAGS) == (CLOSED | 1))
+            state_.notify_one();
+    }
     uint32_t activeCount() const { return static_cast<uint32_t>(ticket() & COUNT); }
     bool busy() const { return (ticket() & FLAGS) != CLOSED; }
+    void waitForOfflineCompletion() const {
+        for (auto observed = ticket(); (observed & FLAGS) != CLOSED; observed = ticket())
+            state_.wait(observed, std::memory_order_acquire);
+    }
 
 private:
     // Up to 32 workers plus the coordinator. Identity wraps after 2^57 batches.
@@ -86,7 +94,7 @@ public:
 
     // Coordinator only, with no previous batch in flight. Publication uses only
     // atomics: idle workers poll, so the audio callback performs no OS wake call.
-    void start(AudioTrackJob* jobs, uint32_t count, bool captureTiming) {
+    void start(AudioTrackJob* jobs, uint32_t count, bool captureTiming, bool offline) {
         batch_start_ = Clock::now();
         for (auto& p : progress_) {
             p.acknowledged.store(0, std::memory_order_relaxed);
@@ -104,6 +112,7 @@ public:
         jobs_ = jobs;
         job_count_ = count;
         capture_timing_ = captureTiming;
+        offline_batch_ = offline;
         next_job_.store(0, std::memory_order_relaxed);
         admission_.begin();
         if (count == 0)
@@ -129,7 +138,10 @@ public:
         return true;
     }
 
-    // Control/offline thread only. Never called by realtime processAudio().
+    // Only an offline batch notifies its waiter when its last participant retires.
+    void waitForOfflineCompletion() const { admission_.waitForOfflineCompletion(); }
+
+    // Control thread waiting for a batch that might have been dispatched in realtime.
     void waitUntilIdle() const {
         while (busy())
             std::this_thread::sleep_for(std::chrono::microseconds(50));
@@ -218,7 +230,7 @@ private:
         progress_[participant].retired.store(elapsedNs(), std::memory_order_release);
         // The RMW chain gathers every participant's writes. The final acquire
         // load of zero allows the coordinator to consume or destroy all jobs.
-        admission_.leave();
+        admission_.leave(participant != 0 && offline_batch_);
     }
 
     void runWorker(uint32_t participant) {
@@ -281,6 +293,7 @@ private:
     AudioTrackJob* jobs_{};
     uint32_t job_count_{};
     bool capture_timing_{};
+    bool offline_batch_{};
 };
 
 } // namespace uapmd

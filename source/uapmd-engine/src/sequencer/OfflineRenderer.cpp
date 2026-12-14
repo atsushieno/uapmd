@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include <choc/audio/choc_AudioFileFormat_WAV.h>
@@ -300,7 +302,14 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
 
             if (pacing)
                 pacing->beginBlock(framesToRender);
-            engine.processAudio(deviceContext);
+            const auto status = engine.processAudio(deviceContext);
+            if (status == SequencerEngine::kProcessAudioRetry) {
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
+                continue;
+            }
+            if (status != 0)
+                throw std::runtime_error(std::format("Audio processing failed at {:.3f} s (status {}).",
+                    static_cast<double>(currentSample) / settings.sampleRate, status));
 
             const bool prerollActive =
                 engine.isPlaybackActive() &&
@@ -308,25 +317,21 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
             if (prerollActive)
                 continue;
 
-            float peak = 0.0f;
+            bool silent = silenceStopEnabled;
             for (uint32_t ch = 0; ch < settings.outputChannels; ++ch) {
                 const float* buffer = deviceContext.getFloatOutBuffer(0, ch);
                 channelPtrs[ch] = buffer;
-                if (!buffer)
-                    continue;
-                for (uint32_t frame = 0; frame < framesToRender; ++frame)
-                    peak = std::max(peak, std::fabs(buffer[frame]));
+                if (silent && buffer)
+                    silent = std::none_of(buffer, buffer + framesToRender, [silenceThreshold](float sample) {
+                        return std::fabs(sample) > silenceThreshold;
+                    });
             }
 
-            if (silenceStopEnabled) {
-                if (peak > silenceThreshold)
-                    silenceFramesAccumulated = 0;
-                else
-                    silenceFramesAccumulated += framesToRender;
-            }
+            silenceFramesAccumulated = silent ? silenceFramesAccumulated + framesToRender : 0;
 
             auto view = choc::buffer::createChannelArrayView(channelPtrs.data(), settings.outputChannels, framesToRender);
-            writer->appendFrames(view);
+            if (!writer->appendFrames(view))
+                throw std::runtime_error("Failed to write rendered audio to the WAV file.");
 
             currentSample += framesToRender;
 
@@ -350,14 +355,16 @@ OfflineRenderResult renderOfflineProject(SequencerEngine& engine,
             }
         }
 
-        writer->flush();
-
         if (result.canceled) {
+            writer.reset();
             std::error_code removeEc;
             std::filesystem::remove(settings.outputPath, removeEc);
             result.errorMessage = "Render canceled.";
             return finish();
         }
+
+        if (!writer->flush())
+            throw std::runtime_error("Failed to finalize the rendered WAV file.");
 
         result.success = true;
         result.renderedSeconds = static_cast<double>(std::max<int64_t>(0, currentSample - startSample)) /

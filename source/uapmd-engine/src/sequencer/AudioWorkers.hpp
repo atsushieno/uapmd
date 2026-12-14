@@ -11,6 +11,7 @@ namespace uapmd {
     public:
         bool configure(uint32_t workerCount) override;
         bool configure(uint32_t workerCount, size_t trackCount);
+        bool configureOffline(uint32_t workerCount);
         bool setThreadSetup(AudioWorkerThreadSetup setup) override;
         bool hasThreadSetup() const;
         uint32_t count() const override;
@@ -20,8 +21,9 @@ namespace uapmd {
         void wait() override;
         void resizeJobs(size_t trackCount);
         AudioTrackJob& job(size_t index);
-        void start(uint32_t jobCount, bool captureTiming);
+        void start(uint32_t jobCount, bool captureTiming, bool offline);
         void participate(AudioTrackWorkerPool::Clock::time_point deadline);
+        void waitForOfflineCompletion() const;
         bool completeBefore(AudioTrackWorkerPool::Clock::time_point deadline) const;
         uint32_t pendingParticipants() const;
         AudioWorkerProgressSnapshot progressSnapshot() const;
@@ -45,7 +47,7 @@ namespace uapmd {
         void reportDiagnostics();
 
     private:
-        bool configurePool(uint32_t workerCount, size_t trackCount);
+        bool configurePool(uint32_t workerCount, size_t trackCount, bool offline = false);
         void replacePool(std::unique_ptr<AudioTrackWorkerPool> pool, size_t trackCount);
         std::unique_ptr<AudioTrackWorkerPool> pool_;
         std::vector<AudioTrackJob> jobs_;

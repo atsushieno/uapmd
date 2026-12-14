@@ -4243,6 +4243,7 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
     bool processingPrepared = false;
     bool previousOffline = false;
     bool pluginProcessingRestored = true;
+    bool hadAudioWorkerFault = false;
 
     // Plugin activation and shutdown state belong to the main thread. Forward
     // exceptions to this worker so failed preparation also restores the engine.
@@ -4264,7 +4265,11 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
             return;
         onMainThread([&]() {
             renderProcessingActive_ = false;
-            sequencer_.engine()->offlineRendering(previousOffline);
+            auto* engine = sequencer_.engine();
+            auto& workers = engine->audioWorkers();
+            if (!hadAudioWorkerFault && workers.fault() != AudioWorkerFault::None)
+                workers.resetFault();
+            engine->offlineRendering(previousOffline);
             if (!pluginProcessingRestored)
                 audioEngineEnabled_.store(false, std::memory_order_release);
             if (!isAudioEngineEnabled()) {
@@ -4294,18 +4299,20 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
             if (sequencer_.engine()->frozenTrackManager().hasBusyTrack())
                 throw std::runtime_error("A track freeze render is already active.");
             previousOffline = sequencer_.engine()->offlineRendering();
+            hadAudioWorkerFault = sequencer_.engine()->audioWorkers().fault() != AudioWorkerFault::None;
             renderProcessingActive_ = true;
             processingPrepared = true;
-            sequencer_.engine()->offlineRendering(true);
 
             if (transportController_->isPlaying()) {
                 transportController_->pause();
                 resumeTransport = true;
             }
             if (sequencer_.isAudioPlaying() != 0) {
-                sequencer_.stopAudio();
+                if (sequencer_.stopAudio() != 0)
+                    throw std::runtime_error("Failed to stop the audio device for rendering.");
                 resumeAudio = true;
             }
+            sequencer_.engine()->offlineRendering(true);
 
             if (pluginsProcessingStopped_) {
                 // Reactivate DSP for export without starting the audio device.
@@ -4336,8 +4343,14 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
         renderSettings.outputChannels = outputChannels;
         renderSettings.umpBufferSize = DEFAULT_UMP_BUFFER_SIZE;
 
+        using Clock = std::chrono::steady_clock;
+        auto nextProgressUpdate = Clock::time_point::min();
         OfflineRenderCallbacks callbacks{};
         callbacks.onProgress = [&](const OfflineRenderProgress& progress) {
+            const auto now = Clock::now();
+            if (now < nextProgressUpdate)
+                return;
+            nextProgressUpdate = now + std::chrono::milliseconds(100);
             updateStatus([&](auto& status) {
                 status.progress = progress.progress;
                 status.renderedSeconds = progress.renderedSeconds;
@@ -4348,7 +4361,9 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
             return job->cancel.load(std::memory_order_acquire);
         };
 
+        const auto renderStart = Clock::now();
         auto result = renderOfflineProject(*sequencer_.engine(), renderSettings, callbacks);
+        const auto renderElapsed = std::chrono::duration<double>(Clock::now() - renderStart).count();
         pluginProcessingRestored = result.plugin_processing_restored;
         restoreRealtime();
 
@@ -4364,6 +4379,11 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
         }
 
         if (settings.outputHandle) {
+            updateStatus([&](auto& status) {
+                status.progress = 1.0;
+                status.renderedSeconds = result.renderedSeconds;
+                status.message = "Saving rendered audio...";
+            });
             auto* provider = documentProvider();
             if (!provider) {
                 fail("Document provider unavailable.");
@@ -4416,13 +4436,11 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
         updateStatus([&](auto& status) {
             status.progress = 1.0;
             status.renderedSeconds = result.renderedSeconds;
-        });
-
-        updateStatus([&](auto& status) {
             status.running = false;
             status.completed = true;
             status.success = true;
-            status.message = std::format("Render complete ({:.2f} s)", status.renderedSeconds);
+            status.message = std::format("Rendered {:.2f} s of audio in {:.2f} s.",
+                                         status.renderedSeconds, renderElapsed);
         });
 
         releaseJob();

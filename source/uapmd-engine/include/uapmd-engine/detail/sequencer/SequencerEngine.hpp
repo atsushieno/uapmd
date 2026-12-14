@@ -225,6 +225,8 @@ namespace uapmd {
         // RT plugin chain: calls AudioPluginGraph::processAudio() for every track, mixes
         // outputs, and runs the master track. In single-threaded builds this is called
         // after pumpAudio().
+        // An offline caller can retry the same block after a control-thread mutation.
+        static constexpr uapmd_status_t kProcessAudioRetry = std::numeric_limits<uapmd_status_t>::min();
         virtual uapmd_status_t processAudio(AudioProcessContext& process) = 0;
 
         virtual AudioWorkers& audioWorkers() = 0;

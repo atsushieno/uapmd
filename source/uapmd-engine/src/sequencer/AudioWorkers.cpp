@@ -7,15 +7,17 @@
 #include <utility>
 
 namespace uapmd {
-    bool AudioWorkersImpl::configurePool(uint32_t workerCount, size_t trackCount) {
+    bool AudioWorkersImpl::configurePool(uint32_t workerCount, size_t trackCount, bool offline) {
         if (workerCount > 32)
             return false;
 #if defined(__EMSCRIPTEN__) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
-        if (workerCount != 0)
+        if (workerCount != 0 && !offline)
             return false;
 #endif
         try {
-            replacePool(workerCount ? std::make_unique<AudioTrackWorkerPool>(workerCount, thread_setup_) : nullptr, trackCount);
+            auto pool = workerCount ? std::make_unique<AudioTrackWorkerPool>(
+                workerCount, offline ? AudioWorkerThreadSetup{} : thread_setup_) : nullptr;
+            replacePool(std::move(pool), trackCount);
             return true;
         } catch (...) {
             return false;
@@ -38,6 +40,9 @@ namespace uapmd {
     bool AudioWorkersImpl::configure(uint32_t workerCount, size_t trackCount) {
         return configurePool(workerCount, trackCount);
     }
+    bool AudioWorkersImpl::configureOffline(uint32_t workerCount) {
+        return configurePool(workerCount, jobs_.size(), true);
+    }
 
     bool AudioWorkersImpl::setThreadSetup(AudioWorkerThreadSetup setup) {
         const auto workerCount = count();
@@ -55,8 +60,9 @@ namespace uapmd {
     void AudioWorkersImpl::wait() { waitUntilIdle(); if (wait_handler_) wait_handler_(); reportDiagnostics(); }
     void AudioWorkersImpl::resizeJobs(size_t trackCount) { jobs_.resize(trackCount); }
     AudioTrackJob& AudioWorkersImpl::job(size_t index) { return jobs_[index]; }
-    void AudioWorkersImpl::start(uint32_t jobCount, bool captureTiming) { pool_->start(jobs_.data(), jobCount, captureTiming); }
+    void AudioWorkersImpl::start(uint32_t jobCount, bool captureTiming, bool offline) { pool_->start(jobs_.data(), jobCount, captureTiming, offline); }
     void AudioWorkersImpl::participate(AudioTrackWorkerPool::Clock::time_point deadline) { pool_->participate(deadline); }
+    void AudioWorkersImpl::waitForOfflineCompletion() const { pool_->waitForOfflineCompletion(); }
     bool AudioWorkersImpl::completeBefore(AudioTrackWorkerPool::Clock::time_point deadline) const { return pool_->completeBefore(deadline); }
     uint32_t AudioWorkersImpl::pendingParticipants() const { return pool_->pendingParticipants(); }
     AudioWorkerProgressSnapshot AudioWorkersImpl::progressSnapshot() const { return pool_->progressSnapshot(); }

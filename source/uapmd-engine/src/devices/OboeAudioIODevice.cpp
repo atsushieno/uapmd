@@ -313,6 +313,9 @@ namespace uapmd {
             const auto stopResult = stream_->stop();
             if (stopResult != Result::OK)
                 logger_->logWarning("OboeAudioIODevice: stop failed: %s", convertToText(stopResult));
+            const auto xruns = stream_->getXRunCount();
+            if (xruns && xruns.value() > 0)
+                logger_->logWarning("OboeAudioIODevice: playback stream underruns: %d", xruns.value());
             stream_->close();
             stream_.reset();
         }

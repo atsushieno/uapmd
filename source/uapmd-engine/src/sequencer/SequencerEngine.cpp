@@ -1426,12 +1426,17 @@ namespace uapmd {
         // anything touches the per-track vectors, then back out with silence if a
         // main-thread mutation is in flight (see structure_mutation_active_).
         InProcessAudioScope inProcessAudio(in_process_audio_);
-        if (structure_mutation_active_.load(std::memory_order_seq_cst) ||
-            track_freeze_render_active_.load(std::memory_order_seq_cst) ||
+        const bool offline = offline_rendering_.load(std::memory_order_acquire);
+        if (structure_mutation_active_.load(std::memory_order_seq_cst)) {
+            process.clearAudioOutputs();
+            process.eventOut().position(0);
+            return offline ? kProcessAudioRetry : 0;
+        }
+        if (track_freeze_render_active_.load(std::memory_order_seq_cst) ||
             audio_workers_.fault() != AudioWorkerFault::None) {
             process.clearAudioOutputs();
             process.eventOut().position(0);
-            return 0;
+            return offline ? 1 : 0;
         }
 
         if (audio_workers_.batchPending()) {
@@ -1440,7 +1445,7 @@ namespace uapmd {
                 // shared transport. Do not pump or dispatch another batch yet.
                 process.clearAudioOutputs();
                 process.eventOut().position(0);
-                return 0;
+                return offline ? 1 : 0;
             }
             discardLateAudioWorkerContexts();
             if (audio_workers_.fault() != AudioWorkerFault::None) {
@@ -1462,7 +1467,6 @@ namespace uapmd {
 
         // The engine switch controls realtime output; offline rendering must
         // still advance the timeline and process the graph while it is off.
-        const bool offline = offline_rendering_.load(std::memory_order_acquire);
         if (!offline && !engine_active_.load(std::memory_order_acquire)) {
             process.clearAudioOutputs();
             return 0;
@@ -1591,6 +1595,7 @@ namespace uapmd {
             if (captureTiming)
                 publishTiming(AudioProcessingStage::Track, trackStart, TimingClock::now(), static_cast<int32_t>(i));
         };
+        int32_t offlineTrackStatus = 0;
         for (size_t i = 0; i < processTrackCount; i++) {
             const auto trackStart = captureTiming ? TimingClock::now() : TimingClock::time_point{};
             tracks_[i]->clearPluginOutputEvents();
@@ -1638,19 +1643,21 @@ namespace uapmd {
                         std::chrono::duration_cast<std::chrono::nanoseconds>(TimingClock::now() - trackStart).count());
                 continue;
             }
-            if (processGraph)
-                tracks_[i]->graph().processAudio(tp);
-            else if (!processedByExtension)
+            if (processGraph) {
+                const auto status = tracks_[i]->graph().processAudio(tp);
+                if (offline && status != 0 && offlineTrackStatus == 0)
+                    offlineTrackStatus = status;
+            } else if (!processedByExtension)
                 tp.clearAudioOutputs();
             finishTrack(i, trackStart);
         }
 
         if (parallel) {
             const auto dispatchTime = TimingClock::now();
-            audio_workers_.start(static_cast<uint32_t>(processTrackCount), captureTiming);
+            audio_workers_.start(static_cast<uint32_t>(processTrackCount), captureTiming, offline);
             audio_workers_.participate(offline ? TimingClock::time_point::max() : workerDeadline);
             if (offline)
-                audio_workers_.waitUntilIdle();
+                audio_workers_.waitForOfflineCompletion();
             const bool complete = offline || audio_workers_.completeBefore(workerDeadline);
             auto fault = complete ? AudioWorkerFault::None : AudioWorkerFault::DeadlineExceeded;
             int32_t failedTrack = -1;
@@ -1815,13 +1822,18 @@ namespace uapmd {
                 rt_dequeued_slots_[t] = SIZE_MAX;
             }
 
+        if (offlineTrackStatus != 0)
+            return offlineTrackStatus;
+
         // Route the mix through the master track graph unconditionally so that the
         // master GainNode (always present) applies the master volume even when no
         // plugins have been added to the master track.
         if (master_track_ && master_track_context_) {
             master_track_->clearPluginOutputEvents();
             refreshProcessingGroups(*master_track_);
-            master_track_->graph().processAudio(*masterCtx);
+            const auto status = master_track_->graph().processAudio(*masterCtx);
+            if (offline && status != 0)
+                return status;
             master_track_->applyOutputPanners(*masterCtx, trackFrameCount);
             dispatchTrackPluginOutput(*master_track_);
             if (capturePeaks)
@@ -4038,7 +4050,24 @@ namespace uapmd {
     }
 
     void uapmd::SequencerEngineImpl::offlineRendering(bool enabled) {
+#if defined(__ANDROID__)
+        if (enabled == offlineRendering())
+            return;
+        remidy::EventLoop::runTaskOnMainThread([&] {
+            if (enabled == offlineRendering())
+                return;
+            StructureMutationGuard guard(*this);
+            // Project export owns the engine and can wait for independent tracks.
+            // Keep the pool scoped to the render and avoid device thread setup.
+            const auto cores = std::thread::hardware_concurrency();
+            const auto workers = enabled && tracks_.size() > 1 && cores > 1 ? std::min(cores - 1, 2u) : 0u;
+            if (!audio_workers_.configureOffline(workers))
+                remidy::Logger::global()->logWarning("Could not configure Android export workers. Using serial processing.");
+            offline_rendering_.store(enabled, std::memory_order_release);
+        });
+#else
         offline_rendering_.store(enabled, std::memory_order_release);
+#endif
     }
 
     uapmd_status_t SequencerEngineImpl::setAudioProcessingMode(
