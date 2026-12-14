@@ -365,7 +365,8 @@ namespace uapmd_graph {
 
     } // namespace
 
-    class AudioPluginFullDAGraphImpl : public AudioPluginFullDAGraph, public AudioBusesLayoutExtension, public OutputRoutingExtension {
+    class AudioPluginFullDAGraphImpl : public AudioPluginFullDAGraph, public AudioBusesLayoutExtension,
+                                      public OutputRoutingExtension, public GraphOutputProcessingExtension {
         RTGraphState state_;
         std::unique_ptr<AudioGraphRegistry> registry_;
         size_t event_buffer_size_in_bytes_;
@@ -404,6 +405,7 @@ namespace uapmd_graph {
         std::map<int32_t, AudioPluginNode*> plugins() override;
         AudioPluginNode* getPluginNode(int32_t instanceId) override;
         std::vector<AudioPluginGraphConnection> connections() override;
+        GraphOutputProcessing outputProcessing() override;
         void notifyLatencyChanged() override { rebuildRuntimeState(); }
         void notifyTailLengthChanged() override {
             // FIXME: Recompute cached tail lengths without rebuilding runtime contexts or latency state.
@@ -439,6 +441,8 @@ namespace uapmd_graph {
             return static_cast<OutputRoutingExtension*>(this);
         if (type == typeid(GraphConnectionExtension))
             return static_cast<GraphConnectionExtension*>(this);
+        if (type == typeid(GraphOutputProcessingExtension))
+            return static_cast<GraphOutputProcessingExtension*>(this);
         return nullptr;
     }
 
@@ -449,6 +453,8 @@ namespace uapmd_graph {
             return static_cast<const OutputRoutingExtension*>(this);
         if (type == typeid(GraphConnectionExtension))
             return static_cast<const GraphConnectionExtension*>(this);
+        if (type == typeid(GraphOutputProcessingExtension))
+            return static_cast<const GraphOutputProcessingExtension*>(this);
         return nullptr;
     }
 
@@ -901,6 +907,16 @@ namespace uapmd_graph {
     std::vector<AudioPluginGraphConnection> AudioPluginFullDAGraphImpl::connections() {
         RTGraphState::ScopedAccess<farbot::ThreadType::nonRealtime> access(state_);
         return access->connections;
+    }
+
+    GraphOutputProcessing AudioPluginFullDAGraphImpl::outputProcessing() {
+        RTGraphState::ScopedAccess<farbot::ThreadType::nonRealtime> access(state_);
+        GraphOutputProcessing result;
+        result.implicit_audio_passthrough = !access->custom_topology && access->nodes.empty();
+        for (const auto& node : access->builtin_nodes)
+            if (node)
+                result.audio_node_ids.push_back(node->nodeId());
+        return result;
     }
 
     void AudioPluginFullDAGraphImpl::saveTo(std::map<std::string, std::string>& entries) {

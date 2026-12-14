@@ -8,6 +8,7 @@
 #include "detail/node-graph/AudioGraphExtension.hpp"
 #include "detail/node-graph/AudioBusesLayoutExtension.hpp"
 #include "detail/node-graph/GraphConnectionExtension.hpp"
+#include "detail/node-graph/GraphOutputProcessingExtension.hpp"
 #include "detail/node-graph/OutputRoutingExtension.hpp"
 #include "detail/node-graph/AudioPluginNode.hpp"
 #include "detail/node-graph/AudioPluginGraph.hpp"

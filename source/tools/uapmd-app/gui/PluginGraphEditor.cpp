@@ -20,6 +20,8 @@ namespace uapmd_app_gui {
 namespace {
 
 constexpr int32_t kMasterEditorTrack = uapmd::kMasterTrackIndex;
+constexpr float kFirstOutputProcessorX = 260.0f;
+constexpr float kOutputNodeSpacing = 125.0f;
 
 struct TrackAccess {
     SequencerTrack* track{nullptr};
@@ -263,22 +265,29 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
     auto connections = edges->connections();
     auto* layoutExtension = graph.getExtension<AudioBusesLayoutExtension>();
     auto layout = layoutExtension ? layoutExtension->busesLayout() : AudioGraphBusesLayout{};
+    auto* outputExtension = graph.getExtension<GraphOutputProcessingExtension>();
+    const auto outputProcessing = outputExtension ? outputExtension->outputProcessing() : GraphOutputProcessing{};
+    const auto& outputNodes = outputProcessing.audio_node_ids;
+    const AudioPluginGraphEndpoint graphInput{AudioPluginGraphEndpointType::GraphInput, "graph:input"};
+    const AudioPluginGraphEndpoint graphOutput{AudioPluginGraphEndpointType::GraphOutput, "graph:output"};
 
     ImNodes::SetCurrentContext(window.context);
     ImNodes::EditorContextSet(window.editor);
 
     std::unordered_map<int, PinDescriptor> pins;
     std::unordered_map<int, int64_t> links;
-    auto registerPin = [&](const PinDescriptor& descriptor) {
+    auto registerPin = [&](const PinDescriptor& descriptor, bool editable = true) {
         const auto pinId = pinIdForDescriptor(window, descriptor);
-        pins.emplace(pinId, descriptor);
+        if (editable)
+            pins.emplace(pinId, descriptor);
         return pinId;
     };
 
     ImNodes::BeginNodeEditor();
 
-    auto renderEndpointNode = [&](AudioPluginGraphEndpointType type, const char* titleText) {
-        const auto endpointId = type == AudioPluginGraphEndpointType::GraphInput ? std::string{"graph:input"} : std::string{"graph:output"};
+    auto renderEndpointNode = [&](const AudioPluginGraphEndpoint& endpoint, const char* titleText) {
+        const auto type = endpoint.type;
+        const auto& endpointId = endpoint.node_id;
         const auto nodeId = nodeIdForTrackEndpoint(window, type, endpointId);
         ImNodes::BeginNode(nodeId);
         ImNodes::BeginNodeTitleBar();
@@ -299,7 +308,7 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
                 type == AudioPluginGraphEndpointType::GraphOutput
             };
             if (descriptor.is_input)
-                ImNodes::BeginInputAttribute(registerPin(descriptor));
+                ImNodes::BeginInputAttribute(registerPin(descriptor, outputNodes.empty()));
             else
                 ImNodes::BeginOutputAttribute(registerPin(descriptor));
             ImGui::Text("%s %u", endpointLabel(descriptor.bus_type, descriptor.is_input, bus), bus);
@@ -329,15 +338,15 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
 
         const int64_t initKey = nodeKeyForTrackEndpoint(window.track_index, type, endpointId);
         if (!window.initialized_node_keys.contains(initKey)) {
-            ImNodes::SetNodeGridSpacePos(nodeId, type == AudioPluginGraphEndpointType::GraphInput
-                ? ImVec2(24.0f * uiScale, 96.0f * uiScale)
-                : ImVec2(420.0f * uiScale, 96.0f * uiScale));
+            const float x = type == AudioPluginGraphEndpointType::GraphInput ? 24.0f
+                : (outputNodes.empty() ? 420.0f : kFirstOutputProcessorX + kOutputNodeSpacing * outputNodes.size());
+            ImNodes::SetNodeGridSpacePos(nodeId, ImVec2(x * uiScale, 96.0f * uiScale));
             window.initialized_node_keys.insert(initKey);
         }
     };
 
-    renderEndpointNode(AudioPluginGraphEndpointType::GraphInput, "Graph Input");
-    renderEndpointNode(AudioPluginGraphEndpointType::GraphOutput, "Graph Output");
+    renderEndpointNode(graphInput, "Graph Input");
+    renderEndpointNode(graphOutput, "Graph Output");
 
     int nodeOrder = 0;
     for (const auto& [nodeKey, node] : nodes) {
@@ -345,6 +354,8 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
             continue;
         auto* pluginNode = dynamic_cast<AudioPluginNode*>(node);
         const bool isBuiltInNode = !pluginNode;
+        const auto outputNode = std::ranges::find(outputNodes, nodeKey);
+        const bool isOutputProcessor = outputNode != outputNodes.end();
         auto* instance = pluginNode ? pluginNode->instance() : nullptr;
         const auto nodeId = nodeIdForTrackEndpoint(window, AudioPluginGraphEndpointType::Plugin, node->nodeId());
         ImNodes::BeginNode(nodeId);
@@ -354,7 +365,7 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
 
         const uint32_t eventInputCount = instance && instance->audioBuses() && instance->audioBuses()->hasEventInputs()
             ? 1u
-            : (isBuiltInNode ? layout.event_input_bus_count : 0u);
+            : (isBuiltInNode && !isOutputProcessor ? layout.event_input_bus_count : 0u);
         for (uint32_t bus = 0; bus < eventInputCount; ++bus) {
             PinDescriptor descriptor{
                 window.track_index,
@@ -414,14 +425,15 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
                 ImNodes::EndOutputAttribute();
             }
         } else if (isBuiltInNode) {
-            for (uint32_t bus = 0; bus < layout.audio_input_bus_count; ++bus) {
+            const auto inputBusCount = isOutputProcessor ? layout.audio_output_bus_count : layout.audio_input_bus_count;
+            for (uint32_t bus = 0; bus < inputBusCount; ++bus) {
                 PinDescriptor descriptor{
                     window.track_index,
                     AudioPluginGraphEndpoint{AudioPluginGraphEndpointType::Plugin, node->nodeId(), -1, bus},
                     AudioPluginGraphBusType::Audio,
                     true
                 };
-                ImNodes::BeginInputAttribute(registerPin(descriptor));
+                ImNodes::BeginInputAttribute(registerPin(descriptor, !isOutputProcessor || outputNode == outputNodes.begin()));
                 ImGui::Text("Audio In %u", bus);
                 ImNodes::EndInputAttribute();
             }
@@ -432,11 +444,12 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
                     AudioPluginGraphBusType::Audio,
                     false
                 };
-                ImNodes::BeginOutputAttribute(registerPin(descriptor));
+                ImNodes::BeginOutputAttribute(registerPin(descriptor, !isOutputProcessor));
                 ImGui::Text("Audio Out %u", bus);
                 ImNodes::EndOutputAttribute();
             }
-            for (uint32_t eventBus = 0; eventBus < layout.event_output_bus_count; ++eventBus) {
+            const auto eventOutputCount = isOutputProcessor ? 0u : layout.event_output_bus_count;
+            for (uint32_t eventBus = 0; eventBus < eventOutputCount; ++eventBus) {
                 PinDescriptor descriptor{
                     window.track_index,
                     AudioPluginGraphEndpoint{AudioPluginGraphEndpointType::Plugin, node->nodeId(), -1, eventBus},
@@ -455,13 +468,17 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
                                                         AudioPluginGraphEndpointType::Plugin,
                                                         node->nodeId());
         if (!window.initialized_node_keys.contains(initKey)) {
-            ImNodes::SetNodeGridSpacePos(nodeId, ImVec2(180.0f * uiScale, (80.0f + nodeOrder * 170.0f) * uiScale));
+            const auto position = isOutputProcessor
+                ? ImVec2(kFirstOutputProcessorX + kOutputNodeSpacing * (outputNode - outputNodes.begin()), 60.0f)
+                : ImVec2(outputNodes.empty() ? 180.0f : 140.0f, 80.0f + nodeOrder * 170.0f);
+            ImNodes::SetNodeGridSpacePos(nodeId, ImVec2(position.x * uiScale, position.y * uiScale));
             window.initialized_node_keys.insert(initKey);
         }
-        ++nodeOrder;
+        if (!isOutputProcessor)
+            ++nodeOrder;
     }
 
-    for (const auto& connection : connections) {
+    auto renderConnection = [&](const AudioPluginGraphConnection& connection, bool editable) {
         PinDescriptor sourceDescriptor{
             window.track_index,
             connection.source,
@@ -474,11 +491,43 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
             connection.bus_type,
             true
         };
-        const auto linkId = linkIdForConnection(window, connection.id);
-        links.emplace(linkId, connection.id);
+        const auto linkId = editable ? linkIdForConnection(window, connection.id) : static_cast<int>(connection.id);
+        if (editable)
+            links.emplace(linkId, connection.id);
         ImNodes::Link(linkId,
                       pinIdForDescriptor(window, sourceDescriptor),
                       pinIdForDescriptor(window, targetDescriptor));
+    };
+
+    const auto outputChainInput = outputNodes.empty() ? graphOutput
+        : AudioPluginGraphEndpoint{AudioPluginGraphEndpointType::Plugin, outputNodes.front()};
+    for (auto& connection : connections) {
+        if (std::ranges::find(outputNodes, connection.source.node_id) != outputNodes.end() ||
+            std::ranges::find(outputNodes, connection.target.node_id) != outputNodes.end())
+            continue;
+        if (connection.bus_type == AudioPluginGraphBusType::Audio &&
+            connection.target.type == AudioPluginGraphEndpointType::GraphOutput) {
+            connection.target.type = outputChainInput.type;
+            connection.target.node_id = outputChainInput.node_id;
+        }
+        renderConnection(connection, true);
+    }
+
+    // Editable links use positive ImNodes IDs.
+    int fixedLinkId = -1;
+    auto renderAudioSpan = [&](AudioPluginGraphEndpoint source, AudioPluginGraphEndpoint target, uint32_t busCount) {
+        for (uint32_t bus = 0; bus < busCount; ++bus) {
+            source.bus_index = target.bus_index = bus;
+            renderConnection({fixedLinkId--, AudioPluginGraphBusType::Audio, source, target}, false);
+        }
+    };
+    if (outputProcessing.implicit_audio_passthrough)
+        renderAudioSpan(graphInput, outputChainInput, std::min(layout.audio_input_bus_count, layout.audio_output_bus_count));
+    auto downstream = graphOutput;
+    for (auto node = outputNodes.rbegin(); node != outputNodes.rend(); ++node) {
+        AudioPluginGraphEndpoint upstream{AudioPluginGraphEndpointType::Plugin, *node};
+        renderAudioSpan(upstream, downstream, layout.audio_output_bus_count);
+        downstream = std::move(upstream);
     }
 
     ImNodes::MiniMap(0.18f, ImNodesMiniMapLocation_BottomRight);
@@ -495,6 +544,11 @@ void PluginGraphEditor::renderGraph(WindowState& window, float uiScale) {
             if (source.is_input && !target.is_input)
                 std::swap(source, target);
             if (!source.is_input && target.is_input && source.bus_type == target.bus_type) {
+                // The first output processor's audio input is the editable graph output.
+                if (!outputNodes.empty() && target.endpoint.node_id == outputNodes.front()) {
+                    target.endpoint.type = graphOutput.type;
+                    target.endpoint.node_id = graphOutput.node_id;
+                }
                 std::string error;
                 const bool connected = uapmd_app::AppModel::instance().connectTrackGraph(
                     window.track_index,
