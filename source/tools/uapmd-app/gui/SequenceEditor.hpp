@@ -87,6 +87,7 @@ public:
         std::function<void(int32_t trackIndex, const ImRect& legendArea)> renderLegendContent;
         float uiScale = 1.0f;
         float legendWidth = 0.0f; // required legend pixel width; computed by caller
+        float legendHeight = 0.0f;
     };
 
     // The axis owns everything that differs between the seconds and beats views: the
@@ -113,8 +114,7 @@ public:
     // so it renders separately from (and typically before) renderTimeline.
     // barStartScreenX anchors the controller's left edge to the track content column.
     void renderNavigator(const RenderContext& context, float barStartScreenX);
-    void renderTimeline(const RenderContext& context, float availableHeight);
-    float getTimelineHeight(float uiScale) const;
+    void renderTimeline(const RenderContext& context);
 
     // Sets the opening scale to show spanSeconds across visibleWidthPixels. Takes seconds
     // in both modes; the axis converts them to the active ruler's frame domain.
@@ -167,7 +167,8 @@ private:
             double minLength = 0.0;
         } gripDrag;
         std::vector<int32_t> sectionToTrack; // section index -> track index
-        float computedTimelineHeight = 0.0f;  // actual height after lane expansion; 0 = use estimate
+        float laneHeight = 0.0f;
+        float sectionsHeight = 0.0f;
         RangeSelectionDrag rangeDrag;
         TimelineClipMarquee marquee;
         TimelineLongPress longPress;
@@ -207,7 +208,8 @@ private:
     uapmd::TrackProperties trackProperties(int32_t trackIndex, const RenderContext& context) const;
     std::vector<int32_t> sortedTrackIndices(const RenderContext& context) const;
     void renderClipTable(int32_t trackIndex, SequenceEditorState& state, const RenderContext& context, float availableHeight);
-    void rebuildTimeline(const RenderContext& context);
+    void rebuildTimelineIfNeeded(const RenderContext& context);
+    void rebuildTimeline(const RenderContext& context, float laneHeight);
     void drawRuler(const RenderContext& context, float clipAreaMinX, float clipAreaMinY,
                    float clipAreaMaxX, float clipAreaMaxY, float headerMinY) const;
     void renderClipRow(int32_t trackIndex, const ClipRow& clip, const RenderContext& context);

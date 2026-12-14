@@ -29,7 +29,8 @@ namespace {
 
 constexpr int32_t kTimelineSectionId = 0;
 constexpr float kTimelineSectionSpacing = 5.0f; // Matches Timeline::DrawTimeline spacing
-constexpr float kTimelineChildPadding = 8.0f;   // Matches Timeline::DrawTimeline padding
+constexpr float kTimelineFrameInset = 8.0f;      // Reserved by Timeline::DrawTimeline
+constexpr float kTimelineSectionInset = 1.0f;   // Offset of the first section within the frame
 constexpr ImU32 kLoopBandColor = IM_COL32(70, 150, 255, 150);
 constexpr ImU32 kLoopEdgeColor = IM_COL32(120, 185, 255, 255);
 constexpr ImU32 kLoopLaneTintColor = IM_COL32(70, 150, 255, 24);
@@ -353,21 +354,6 @@ void SequenceEditor::invalidateTimeline() {
     timeline_.dirty = true;
 }
 
-float SequenceEditor::getTimelineHeight(float uiScale) const {
-    const float minHeight = 120.0f * uiScale;
-    // After a rebuild, computedTimelineHeight reflects the actual expanded section heights
-    // (including multi-lane tracks). Fall back to a simple estimate before the first rebuild.
-    if (timeline_.computedTimelineHeight > 0.0f)
-        return std::max(timeline_.computedTimelineHeight, minHeight);
-    const float baseSectionHeight = std::max(80.0f * uiScale, 40.0f);
-    const auto sectionCount = static_cast<float>(windows_.size());
-    const float headerHeight = static_cast<float>(static_cast<int>(24.0f * uiScale));
-    const float sectionsHeight = sectionCount * baseSectionHeight;
-    const float spacingHeight = sectionCount * kTimelineSectionSpacing;
-    const float computedHeight = headerHeight + sectionsHeight + spacingHeight + kTimelineChildPadding;
-    return std::max(computedHeight, minHeight);
-}
-
 void SequenceEditor::reset() {
     windows_.clear();
     // Undo and redo arrive here as a Cleared track-layout change, as does removing a track:
@@ -661,13 +647,17 @@ void SequenceEditor::renderClipTable(int32_t trackIndex, SequenceEditorState& st
     ImGui::EndChild();
 }
 
-void SequenceEditor::renderNavigator(const RenderContext& context, float barStartScreenX) {
-    // Rebuild eagerly so the navigator works even when it renders before the timeline widget
-    // (it lives in the always-visible toolbar row, outside the track scroll area).
-    if (timeline_.widget && !timelineStyleMatches(timeline_.style, context))
+void SequenceEditor::rebuildTimelineIfNeeded(const RenderContext& context) {
+    const float laneHeight = std::ceil(std::max({80.0f * context.uiScale, 40.0f, context.legendHeight}));
+    if (timeline_.widget && (laneHeight != timeline_.laneHeight || !timelineStyleMatches(timeline_.style, context)))
         timeline_.dirty = true;
     if (timeline_.dirty)
-        rebuildTimeline(context);
+        rebuildTimeline(context, laneHeight);
+}
+
+void SequenceEditor::renderNavigator(const RenderContext& context, float barStartScreenX) {
+    // The navigator lives outside the track scroll area and can render before the timeline.
+    rebuildTimelineIfNeeded(context);
     if (!timeline_.widget)
         return;
 
@@ -720,23 +710,22 @@ void SequenceEditor::renderNavigator(const RenderContext& context, float barStar
                             freezeProgress);
 }
 
-void SequenceEditor::renderTimeline(const RenderContext& context, float availableHeight) {
-    if (availableHeight <= 0.0f)
-        availableHeight = ImGui::GetContentRegionAvail().y;
-    availableHeight = std::max(availableHeight, 120.0f * context.uiScale);
-
-    if (timeline_.widget && !timelineStyleMatches(timeline_.style, context))
-        timeline_.dirty = true;
-    if (timeline_.dirty)
-        rebuildTimeline(context);
-
+void SequenceEditor::renderTimeline(const RenderContext& context) {
+    rebuildTimelineIfNeeded(context);
     if (!timeline_.widget) {
         ImGui::TextUnformatted("Unable to build timeline.");
         return;
     }
 
+    // ImTimeline starts its framed child after the ruler item and uses FramePadding as
+    // window padding. Include both edges so the sections fit without an inner scrollbar.
+    const auto& style = ImGui::GetStyle();
+    const float contentHeight = timeline_.style.HeaderHeight + timeline_.sectionsHeight
+        + kTimelineSectionInset + 2.0f * style.FramePadding.y
+        + std::max(kTimelineFrameInset, style.ItemSpacing.y);
+    const float timelineHeight = std::ceil(std::max(contentHeight, 120.0f * context.uiScale));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    if (ImGui::BeginChild("##Timeline", ImVec2(0, availableHeight), true,
+    if (ImGui::BeginChild("##Timeline", ImVec2(0, timelineHeight), true,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         const bool timelineHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
         const ImVec2 winPos = ImGui::GetWindowPos();
@@ -1263,7 +1252,7 @@ void SequenceEditor::fitToSpan(double spanSeconds, float visibleWidthPixels) {
     timeline_.hasPendingFit = false;
 }
 
-void SequenceEditor::rebuildTimeline(const RenderContext& context) {
+void SequenceEditor::rebuildTimeline(const RenderContext& context, float laneHeight) {
     // rebuildTimeline replaces the Timeline object outright, so an explicit zoom has to be
     // captured from the outgoing object and re-applied to the new one -- hasExplicitZoom alone
     // only prevents the *default* from being set below, it doesn't carry the value across.
@@ -1316,15 +1305,13 @@ void SequenceEditor::rebuildTimeline(const RenderContext& context) {
     style.SeekbarColor = ImGui::GetColorU32(withAlpha(text, 0.9f));
     timeline_.widget->SetTimelineStyle(style);
     timeline_.style = style;
-
-    const float baseHeight = std::max(80.0f * context.uiScale, 40.0f);
+    timeline_.laneHeight = laneHeight;
+    timeline_.sectionsHeight = 0.0f;
 
     const auto sortedTracks = sortedTrackIndices(context);
     timeline_.sectionToTrack = sortedTracks;
 
     int32_t maxFrame = 0;
-    float totalSectionHeight = 0.0f;
-    const float headerHeight = static_cast<float>(static_cast<int>(24.0f * context.uiScale));
 
     for (int32_t sectionIdx = 0; sectionIdx < static_cast<int32_t>(sortedTracks.size()); ++sectionIdx) {
         const int32_t trackIndex = sortedTracks[static_cast<size_t>(sectionIdx)];
@@ -1352,7 +1339,6 @@ void SequenceEditor::rebuildTimeline(const RenderContext& context) {
             laneInputs.push_back({c.clipId, c.timelineStart, c.timelineEnd});
         int numLanes = 1;
         std::unordered_map<int32_t, int> clipLaneMap = assignLanes(laneInputs, numLanes);
-        const float laneHeight = baseHeight;
         const float sectionHeight = numLanes * laneHeight;
 
         auto& props = timeline_.widget->GetSectionDisplayProperties(sectionIdx);
@@ -1372,7 +1358,7 @@ void SequenceEditor::rebuildTimeline(const RenderContext& context) {
         props.BorderThickness = 1.0f;
         props.AccentThickness = 8;
         timeline_.widget->SetTimelineHeight(sectionIdx, sectionHeight);
-        totalSectionHeight += sectionHeight + kTimelineSectionSpacing;
+        timeline_.sectionsHeight += sectionHeight + kTimelineSectionSpacing;
 
         for (const auto& clip : state.displayClips) {
             const int lane = clipLaneMap.count(clip.clipId) ? clipLaneMap.at(clip.clipId) : 0;
@@ -1408,8 +1394,6 @@ void SequenceEditor::rebuildTimeline(const RenderContext& context) {
             maxFrame = std::max(maxFrame, clip.timelineEnd);
         }
     }
-
-    timeline_.computedTimelineHeight = headerHeight + totalSectionHeight + kTimelineChildPadding;
 
     if (maxFrame <= 0) maxFrame = axis_.frameFromSeconds(10.0);
     timeline_.widget->SetStartFrame(0);

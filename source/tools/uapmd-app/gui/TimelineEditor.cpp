@@ -36,6 +36,7 @@ namespace uapmd_app_gui {
 namespace {
 constexpr int32_t kMasterTrackClipId = -1000;
 constexpr double kDisplayDefaultBpm = 120.0;
+constexpr float kTrackLegendPadding = 4.0f;
 
 std::optional<double> clipPlaybackBeat(int32_t trackIndex, int32_t clipId) {
     auto& app = uapmd_app::AppModel::instance();
@@ -797,14 +798,16 @@ void TimelineEditor::update() {
 }
 
 SequenceEditor::RenderContext TimelineEditor::buildRenderContext(float uiScale) {
-    const float pad = 4.0f * uiScale;
-    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const float pad = kTrackLegendPadding * uiScale;
+    const auto& spacing = ImGui::GetStyle().ItemSpacing;
+    const float gap = spacing.x;
     const float firstRowWidth = legendButtonWidth(icons::Clips) + legendButtonWidth(icons::Graph)
         + 2.0f * legendMixButtonWidth() + 3.0f * gap;
     const float secondRowWidth = legendButtonWidth(icons::Freeze) + legendButtonWidth("Add Plugin")
         + legendButtonWidth(icons::ContextMenu) + 2.0f * gap;
     const float legendWidth = 2.0f * pad +
         std::max({firstRowWidth, secondRowWidth, legendButtonWidth("Add Master Plugin")});
+    const float legendHeight = 2.0f * (pad + ImGui::GetFrameHeight()) + spacing.y;
 
     return SequenceEditor::RenderContext{
         .document = &uapmd_app::AppModel::instance().sequencer().engine()->timeline().document(),
@@ -903,6 +906,7 @@ SequenceEditor::RenderContext TimelineEditor::buildRenderContext(float uiScale) 
         },
         .uiScale = uiScale,
         .legendWidth = legendWidth,
+        .legendHeight = legendHeight,
     };
 }
 
@@ -1322,8 +1326,7 @@ void TimelineEditor::renderTrackList(const SequenceEditor::RenderContext& contex
     // Update master track clips if snapshot changed (runs every frame, cheap)
     renderMasterTrackRow(context);
 
-    const float totalHeight = sequenceEditor_.getTimelineHeight(context.uiScale);
-    sequenceEditor_.renderTimeline(context, totalHeight);
+    sequenceEditor_.renderTimeline(context);
 
     ImGui::EndChild();
 
@@ -1521,7 +1524,7 @@ void TimelineEditor::renderTrackLegendContent(int32_t trackIndex, const ImRect& 
     std::string clipPopupId = std::format("ClipActions##{}", trackIndex);
     std::string miscPopupId = std::format("TrackMiscActions##{}", trackIndex);
 
-    const float pad = 4.0f * currentUiScale_;
+    const float pad = kTrackLegendPadding * currentUiScale_;
     const float legendWidth = legendArea.GetWidth();
     ImGui::PushClipRect(legendArea.Min, legendArea.Max, true);
     auto* timelineTrack = trackIndex == uapmd::kMasterTrackIndex
