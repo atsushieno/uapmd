@@ -225,15 +225,19 @@ remidy::StatusCode remidy::PluginInstanceAAP::process(remidy::AudioProcessContex
         return StatusCode::FAILED_TO_PROCESS;
 
     const auto frames = process.frameCount();
+    // Bus channels are resolved through the instance, not the optional aap_buffer_t bus accessors.
+    auto channelBuffer = [&](const aap::BusInformation* bus, int32_t channel) -> float* {
+        return bus ? static_cast<float*>(buffer->get_buffer(buffer, bus->getPortIndex(channel))) : nullptr;
+    };
     const auto& inputBuses = buses->audioInputBuses();
-    for (int32_t bus = 0, n = buffer->get_bus_count(buffer, AAP_BUS_KIND_AUDIO, AAP_PORT_DIRECTION_INPUT); bus < n; bus++) {
-        auto channels = buffer->get_audio_channels(buffer, AAP_PORT_DIRECTION_INPUT, bus);
+    for (int32_t bus = 0, n = instance->getNumBuses(AAP_BUS_KIND_AUDIO, AAP_PORT_DIRECTION_INPUT); bus < n; bus++) {
+        auto aapBus = instance->getBus(AAP_BUS_KIND_AUDIO, AAP_PORT_DIRECTION_INPUT, bus);
         const bool enabled = static_cast<size_t>(bus) < inputBuses.size() && inputBuses[bus]->enabled();
         const auto hostChannels = enabled ? process.inputChannelCount(bus) : 0;
         if (hostChannels > 0 && process.inputBusBufferCapacityInFrames(bus) < static_cast<size_t>(frames))
             return StatusCode::FAILED_TO_PROCESS;
-        for (int32_t channel = 0, count = buffer->get_audio_channel_count(buffer, AAP_PORT_DIRECTION_INPUT, bus); channel < count; channel++) {
-            auto* dst = channels ? channels[channel] : nullptr;
+        for (int32_t channel = 0, count = aapBus ? aapBus->getChannelCount() : 0; channel < count; channel++) {
+            auto* dst = channelBuffer(aapBus, channel);
             if (!dst)
                 continue;
             if (channel >= hostChannels)
@@ -244,7 +248,7 @@ remidy::StatusCode remidy::PluginInstanceAAP::process(remidy::AudioProcessContex
                 std::copy_n(process.getFloatInBuffer(bus, channel), frames, dst);
         }
     }
-    if (buffer->get_bus_count(buffer, AAP_BUS_KIND_EVENT, AAP_PORT_DIRECTION_INPUT) > 0) {
+    if (instance->getMainEventPortIndex(AAP_PORT_DIRECTION_INPUT) >= 0) {
         auto& eIn = process.eventIn();
         instance->addEventUmpInput(eIn.getMessages(), eIn.position());
     }
@@ -257,10 +261,10 @@ remidy::StatusCode remidy::PluginInstanceAAP::process(remidy::AudioProcessContex
             process.outputBusBufferCapacityInFrames(bus) < static_cast<size_t>(frames))
             return StatusCode::FAILED_TO_PROCESS;
         const bool enabled = static_cast<size_t>(bus) < outputBuses.size() && outputBuses[bus]->enabled();
-        auto channels = buffer->get_audio_channels(buffer, AAP_PORT_DIRECTION_OUTPUT, bus);
-        const auto count = enabled ? buffer->get_audio_channel_count(buffer, AAP_PORT_DIRECTION_OUTPUT, bus) : 0;
+        auto aapBus = instance->getBus(AAP_BUS_KIND_AUDIO, AAP_PORT_DIRECTION_OUTPUT, bus);
+        const auto count = enabled && aapBus ? aapBus->getChannelCount() : 0;
         for (int32_t channel = 0, hostChannels = process.outputChannelCount(bus); channel < hostChannels; channel++) {
-            auto* src = channels && channel < count ? channels[channel] : nullptr;
+            auto* src = channel < count ? channelBuffer(aapBus, channel) : nullptr;
             if (use_double) {
                 auto* dst = process.getDoubleOutBuffer(bus, channel);
                 if (src)
@@ -276,10 +280,10 @@ remidy::StatusCode remidy::PluginInstanceAAP::process(remidy::AudioProcessContex
             }
         }
     }
-    if (buffer->get_bus_count(buffer, AAP_BUS_KIND_EVENT, AAP_PORT_DIRECTION_OUTPUT) > 0) {
+    if (auto eventOutPort = instance->getMainEventPortIndex(AAP_PORT_DIRECTION_OUTPUT); eventOutPort >= 0) {
         auto& eOut = process.eventOut();
-        auto src = buffer->get_event_buffer(buffer, AAP_PORT_DIRECTION_OUTPUT, 0);
-        auto size = buffer->get_event_buffer_capacity(buffer, AAP_PORT_DIRECTION_OUTPUT, 0);
+        auto src = buffer->get_buffer(buffer, eventOutPort);
+        auto size = buffer->get_buffer_size(buffer, eventOutPort);
         if (src && size > static_cast<int32_t>(sizeof(AAPMidiBufferHeader))) {
             auto* header = reinterpret_cast<AAPMidiBufferHeader*>(src);
             auto* payload = reinterpret_cast<uint8_t*>(header + 1);
