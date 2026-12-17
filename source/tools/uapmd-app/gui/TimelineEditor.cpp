@@ -1298,7 +1298,7 @@ void TimelineEditor::renderPluginGraphWindow(float uiScale) {
 
 void TimelineEditor::renderTrackList(const SequenceEditor::RenderContext& context) {
     auto& appModel = uapmd_app::AppModel::instance();
-    // Toolbar row: view switcher + navigation controls (zoom slider, position controller).
+    // Toolbar row: view, snap, playback follow, zoom, and position controller.
     // Rendered outside TrackListScroll so they stay visible regardless of track scrolling;
     // the button is vertically centered against the taller navigator row. The position
     // controller is anchored to the track content column (row left + legend width) so it
@@ -1315,6 +1315,8 @@ void TimelineEditor::renderTrackList(const SequenceEditor::RenderContext& contex
         ImGui::SetTooltip("Switch between absolute-time and bars/beats rulers");
     ImGui::SameLine();
     sequenceEditor_.renderSnapCombo(context);
+    ImGui::SameLine();
+    sequenceEditor_.renderFollowPlayheadButton();
     ImGui::SameLine();
     ImGui::SetCursorPosY(navRowTopY);
     sequenceEditor_.renderNavigator(context, navBarStartX);

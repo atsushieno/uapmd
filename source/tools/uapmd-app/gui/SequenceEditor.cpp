@@ -112,11 +112,12 @@ bool timelineStyleMatches(const ImTimelineStyle& style, const SequenceEditor::Re
         std::fabs(style.SeekbarWidth - expectedSeekbarWidth) < 0.5f;
 }
 
-double currentPlayheadSeconds(uapmd_app::AppModel& appModel) {
+int32_t currentPlayheadFrame(uapmd_app::AppModel& appModel, const TimelineAxis& axis) {
     const int32_t sampleRate = appModel.sampleRate();
-    return sampleRate > 0
-        ? static_cast<double>(appModel.sequencer().engine()->playbackPosition()) / sampleRate
-        : -1.0;
+    if (sampleRate <= 0)
+        return -1;
+    const auto sample = appModel.sequencer().engine()->playbackPosition();
+    return sample >= 0 ? axis.frameFromSeconds(static_cast<double>(sample) / sampleRate) : -1;
 }
 } // namespace
 
@@ -142,6 +143,36 @@ void SequenceEditor::renderSnapCombo(const RenderContext& context) {
     remidy_imgui::metalCombo("##timeline_snap", &snapIndex_, kSnapLabels, kSnapOptionCount);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Snap for moving and resizing clips and the loop region. Hold Alt while dragging to place freely.");
+}
+
+void SequenceEditor::renderFollowPlayheadButton() {
+    const bool following = follow_playhead_;
+    const float size = ImGui::GetFrameHeight();
+    if (following)
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+    if (remidy_imgui::metalButton("##FollowPlayhead", ImVec2(size, size)))
+        follow_playhead_ = !following;
+    if (following)
+        ImGui::PopStyleColor();
+    if (!ImGui::IsItemVisible())
+        return;
+
+    const ImVec2 center = (ImGui::GetItemRectMin() + ImGui::GetItemRectMax()) * 0.5f;
+    const float scale = size / 24.0f;
+    const auto at = [&](float x, float y) { return center + ImVec2(x, y) * scale; };
+    const ImU32 color = follow_playhead_ ? ImGui::GetColorU32(kPlayheadColor)
+        : ImGui::GetColorU32(remidy_imgui::metalTheme().light_text);
+    const float stroke = 1.75f * scale;
+    auto* drawList = ImGui::GetWindowDrawList();
+    // Match the ruler's playhead marker, with an arrow pointing toward it.
+    drawList->AddTriangleFilled(at(2.0f, -7.0f), at(8.0f, -7.0f), at(5.0f, -3.0f), color);
+    drawList->AddLine(at(5.0f, -4.0f), at(5.0f, 7.0f), color, stroke);
+    drawList->AddLine(at(-8.0f, 1.0f), at(1.0f, 1.0f), color, stroke);
+    drawList->AddLine(at(-2.0f, -2.0f), at(1.0f, 1.0f), color, stroke);
+    drawList->AddLine(at(-2.0f, 4.0f), at(1.0f, 1.0f), color, stroke);
+
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Follow playhead (%s)\nAuto-page the timeline during playback", follow_playhead_ ? "on" : "off");
 }
 
 double SequenceEditor::snapToGrid(double seconds) const {
@@ -663,7 +694,6 @@ void SequenceEditor::renderNavigator(const RenderContext& context, float barStar
 
     auto& appModel = uapmd_app::AppModel::instance();
     const auto bounds = appModel.timelineContentBounds();
-    const double playheadSeconds = currentPlayheadSeconds(appModel);
     // The scrollable domain has to include the same trailing pad rebuildTimeline gives
     // the timeline's max frame. Without it the furthest scroll position puts the last clip's end
     // exactly on the right edge, so its end is clipped away and can never be brought into view.
@@ -676,8 +706,7 @@ void SequenceEditor::renderNavigator(const RenderContext& context, float barStar
         ? static_cast<double>(axis_.frameFromSeconds(bounds.endSeconds)) +
               static_cast<double>(axis_.trailingPadFrames())
         : 0.0;
-    const double playheadFrame = playheadSeconds >= 0.0
-        ? static_cast<double>(axis_.frameFromSeconds(playheadSeconds)) : -1.0;
+    const int32_t playheadFrame = currentPlayheadFrame(appModel, axis_);
 
     // Overview lanes share the timeline's presentation order.
     const auto sortedTracks = sortedTrackIndices(context);
@@ -710,6 +739,28 @@ void SequenceEditor::renderNavigator(const RenderContext& context, float barStar
                             freezeProgress);
 }
 
+void SequenceEditor::pageToPlayhead(int32_t playheadFrame) {
+    auto& widget = *timeline_.widget;
+    const float scale = widget.GetScale();
+    if (playheadFrame < 0 || scale <= 0.0f)
+        return;
+
+    constexpr double maxFrame = std::numeric_limits<int32_t>::max();
+    const double pageWidth = std::floor(timeline_.lastVisibleWidthPixels / scale);
+    const double start = widget.GetStartTimestamp();
+    if (pageWidth < 1.0 || pageWidth >= maxFrame ||
+        (playheadFrame >= start && playheadFrame < start + pageWidth))
+        return;
+
+    const double page = std::floor((playheadFrame - start) / pageWidth);
+    const double pageStart = std::clamp(start + page * pageWidth, 0.0, maxFrame - pageWidth);
+    // Leave room for a full page when playback continues past the current end.
+    const auto pageEnd = static_cast<int32_t>(pageStart + pageWidth);
+    if (pageEnd > widget.GetMaxFrame())
+        widget.SetMaxFrame(pageEnd);
+    widget.SetStartTimestamp(static_cast<int32_t>(pageStart));
+}
+
 void SequenceEditor::renderTimeline(const RenderContext& context) {
     rebuildTimelineIfNeeded(context);
     if (!timeline_.widget) {
@@ -734,7 +785,7 @@ void SequenceEditor::renderTimeline(const RenderContext& context) {
         const float clipAreaMinY = winPos.y + static_cast<float>(timeline_.style.HeaderHeight);
         const float clipAreaMaxX = winPos.x + winSize.x;
         const float clipAreaMaxY = winPos.y + winSize.y;
-        timeline_.lastVisibleWidthPixels = std::max(0.0f, clipAreaMaxX - clipAreaMinX);
+        timeline_.lastVisibleWidthPixels = std::max(0.0f, ImGui::GetContentRegionAvail().x - timeline_.style.LegendWidth);
         if (timeline_.hasPendingFit && timeline_.lastVisibleWidthPixels > 0.0f) {
             timeline_.hasPendingFit = false;
             fitToSpan(timeline_.pendingFitSpanSeconds, timeline_.lastVisibleWidthPixels);
@@ -782,6 +833,12 @@ void SequenceEditor::renderTimeline(const RenderContext& context) {
         const bool hideFromTimeline = pressInLanes || timeline_.marquee.active ||
             timeline_.rangeDrag.active || timeline_.gripDrag.active ||
             timeline_.loopDrag.mode != TimelineState::LoopDrag::Mode::None;
+        auto& appModel = uapmd_app::AppModel::instance();
+        const int32_t playheadFrame = currentPlayheadFrame(appModel, axis_);
+        if (follow_playhead_ && !anyMouseActivity && !popupBlocking && !scrollbarDragging &&
+            !hideFromTimeline && appModel.transport().isPlaying())
+            pageToPlayhead(playheadFrame);
+
         const bool savedSelectionMouseDown = io.MouseDown[0];
         if (hideFromTimeline)
             io.MouseDown[0] = false;
@@ -803,7 +860,7 @@ void SequenceEditor::renderTimeline(const RenderContext& context) {
             renderLoopRegion(context, winPos.y, clipAreaMinY,
                 clipAreaMaxY - static_cast<float>(timeline_.style.ScrollbarThickness), clipAreaMaxX,
                 timelineHovered && !shouldBlockInput);
-            drawPlayheadIndicator(winPos.y, clipAreaMinY, clipAreaMaxY, context.uiScale);
+            drawPlayheadIndicator(playheadFrame, winPos.y, clipAreaMinY, clipAreaMaxY, context.uiScale);
         }
 
         const ImVec2 headerMousePos = ImGui::GetMousePos();
@@ -1822,22 +1879,22 @@ void SequenceEditor::renderLoopRegion(const RenderContext& context, float header
 }
 
 void SequenceEditor::drawPlayheadIndicator(
+    int32_t playheadFrame,
     float headerMinY,
     float headerMaxY,
     float lanesMaxY,
     float uiScale
 ) const {
-    const double playheadSeconds = currentPlayheadSeconds(uapmd_app::AppModel::instance());
     const float scale = timeline_.widget->GetScale();
-    if (playheadSeconds < 0.0 || scale <= 0.0f)
+    if (playheadFrame < 0 || scale <= 0.0f)
         return;
 
     // Use the padded child origin shared by the clips and the ruler.
     const auto& content = timeline_.widget->mContentAreaRect;
     const float left = content.Min.x + timeline_.style.LegendWidth;
     const float right = content.Max.x;
-    const double playheadFrame = axis_.frameFromSeconds(playheadSeconds);
-    const float x = left + static_cast<float>((playheadFrame - timeline_.widget->GetStartTimestamp()) * scale);
+    const double offset = static_cast<double>(playheadFrame) - timeline_.widget->GetStartTimestamp();
+    const float x = left + static_cast<float>(offset * scale);
     if (right <= left || x < left || x > right)
         return;
 

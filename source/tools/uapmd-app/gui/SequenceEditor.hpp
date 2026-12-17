@@ -100,6 +100,7 @@ public:
     // The division a dragged clip's start snaps to, as the piano roll's Snap combo; the
     // combo sits in the timeline toolbar. Holding Alt while dropping places freely.
     void renderSnapCombo(const RenderContext& context);
+    void renderFollowPlayheadButton();
 
     void showWindow(int32_t trackIndex);
     void hideWindow(int32_t trackIndex);
@@ -195,6 +196,7 @@ private:
     TimelineState timeline_;
     TimelineAxis axis_;
     int snapIndex_{kDefaultSnapIndex};
+    bool follow_playhead_ = false;
 
     // seconds snapped to the Snap division, or as it is with Free or while Alt is held.
     double snapToGrid(double seconds) const;
@@ -210,6 +212,7 @@ private:
     void renderClipTable(int32_t trackIndex, SequenceEditorState& state, const RenderContext& context, float availableHeight);
     void rebuildTimelineIfNeeded(const RenderContext& context);
     void rebuildTimeline(const RenderContext& context, float laneHeight);
+    void pageToPlayhead(int32_t playheadFrame);
     void drawRuler(const RenderContext& context, float clipAreaMinX, float clipAreaMinY,
                    float clipAreaMaxX, float clipAreaMaxY, float headerMinY) const;
     void renderClipRow(int32_t trackIndex, const ClipRow& clip, const RenderContext& context);
@@ -228,6 +231,7 @@ private:
     void renderLoopRegion(const RenderContext& context, float headerMinY, float headerMaxY,
                           float lanesMaxY, float contentMaxX, bool acceptsInput);
     void drawPlayheadIndicator(
+        int32_t playheadFrame,
         float headerMinY,
         float headerMaxY,
         float lanesMaxY,
