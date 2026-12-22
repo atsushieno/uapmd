@@ -443,6 +443,8 @@ namespace remidy {
         void installLatencySupport();
         void uninstallLatencySupport();
         void refreshLatency();
+        void refreshRealtimeRequirement();
+        bool applyAudioProcessingMode();
 
         PluginFormatAAPImpl* format;
         std::unique_ptr<PluginBusesAAP> buses{};
@@ -454,6 +456,9 @@ namespace remidy {
         aap::PluginInstance* instance{};
 
         bool use_double{false};
+        bool requires_realtime_{false};
+        bool offline_requested_{false};
+        bool offline_applied_{false};
 
     public:
         PluginInstanceAAP(PluginFormatAAPImpl* format, PluginCatalogEntry* entry, aap::PluginInstance* aapInstance);
@@ -476,7 +481,7 @@ namespace remidy {
 
         StatusCode startProcessing() override;
         void setAudioProcessingMode(AudioProcessingMode mode) override;
-        bool requiresRealTimeProcessing() const override { return false; }
+        bool requiresRealTimeProcessing() const override { return requires_realtime_; }
 
         StatusCode stopProcessing() override;
 

@@ -2,6 +2,13 @@
 #include <aap/ext/buses.h>
 #include "PluginFormatAAP.hpp"
 
+namespace {
+    const aap::BusInformation* findMainBus(aap::PluginInstance* instance, aap_port_direction direction) {
+        auto* bus = instance->getBus(AAP_BUS_KIND_AUDIO, direction, 0);
+        return bus && bus->getRole() == AAP_BUS_ROLE_MAIN ? bus : nullptr;
+    }
+}
+
 remidy::PluginInstanceAAP::PluginBusesAAP::PluginBusesAAP(PluginInstanceAAP* owner) : owner(owner) {
     inspectBuses();
 }
@@ -23,7 +30,7 @@ void remidy::PluginInstanceAAP::PluginBusesAAP::inspectBuses() {
                 layoutName = "Mono";
             else if (layoutName == AAP_BUS_LAYOUT_STEREO)
                 layoutName = "Stereo";
-            AudioChannelLayout layout{layoutName, static_cast<uint32_t>(info->getChannelCount())};
+            AudioChannelLayout layout{layoutName, static_cast<uint32_t>(info->getLayoutChannelCount())};
             AudioBusDefinition definition{info->getName(),
                 info->getRole() == AAP_BUS_ROLE_MAIN ? AudioBusRole::Main : AudioBusRole::Aux, {layout}};
             auto bus = std::make_unique<AudioBusConfiguration>(definition);
@@ -37,36 +44,43 @@ void remidy::PluginInstanceAAP::PluginBusesAAP::inspectBuses() {
 
 void remidy::PluginInstanceAAP::PluginBusesAAP::configure(ConfigurationRequest& configuration) {
     auto* instance = dynamic_cast<aap::RemotePluginInstance*>(owner->aapInstance());
-    if (instance && instance->isBusMode() &&
-        instance->getNumBuses(AAP_BUS_KIND_AUDIO, AAP_PORT_DIRECTION_INPUT) +
-        instance->getNumBuses(AAP_BUS_KIND_AUDIO, AAP_PORT_DIRECTION_OUTPUT) <= AAP_MAX_BUSES) {
+    if (instance && instance->isBusMode()) {
         aap_bus_layout_request_t request{};
-        bool changed = false;
+        for (auto direction : {AAP_PORT_DIRECTION_INPUT, AAP_PORT_DIRECTION_OUTPUT}) {
+            const auto requested = static_cast<int32_t>((direction == AAP_PORT_DIRECTION_INPUT
+                ? configuration.mainInputChannels : configuration.mainOutputChannels).value_or(0));
+            auto* info = findMainBus(instance, direction);
+            if (!info || requested == 0 || requested == info->getLayoutChannelCount())
+                continue;
+            auto& bus = request.buses[request.count++];
+            bus.id = info->getId();
+            bus.channel_count = requested;
+            const auto layout = aap::BusInformation::getDefaultLayoutForChannelCount(requested);
+            std::strncpy(bus.layout, layout.c_str(), sizeof(bus.layout) - 1);
+        }
+        // Fixed-layout plugins may reject the request. Keep their actual layout in that case.
+        if (request.count > 0) {
+            auto error = instance->applyBusLayout(request);
+            if (!error.empty())
+                Logger::global()->logWarning("AAP bus layout request rejected: %s", error.c_str());
+        }
         for (auto direction : {AAP_PORT_DIRECTION_INPUT, AAP_PORT_DIRECTION_OUTPUT}) {
             const auto& requested = direction == AAP_PORT_DIRECTION_INPUT
                 ? configuration.mainInputChannels : configuration.mainOutputChannels;
             for (int32_t i = 0, n = instance->getNumBuses(AAP_BUS_KIND_AUDIO, direction); i < n; i++) {
                 auto* info = instance->getBus(AAP_BUS_KIND_AUDIO, direction, i);
-                auto& bus = request.buses[request.count++];
-                bus.id = info->getId();
-                bus.enabled = info->isEnabled();
-                bus.channel_count = info->getChannelCount();
-                std::string layout = info->getLayout();
-                if (info->getRole() == AAP_BUS_ROLE_MAIN && requested.has_value()) {
-                    bus.enabled = requested.value() > 0;
-                    bus.channel_count = static_cast<int32_t>(requested.value());
-                    if (bus.channel_count != info->getChannelCount())
-                        layout = aap::BusInformation::getDefaultLayoutForChannelCount(bus.channel_count);
-                    changed |= bus.enabled != info->isEnabled() || bus.channel_count != info->getChannelCount();
-                }
-                std::strncpy(bus.layout, layout.c_str(), sizeof(bus.layout) - 1);
+                if (!info)
+                    break;
+                const bool enabled = info->getRole() != AAP_BUS_ROLE_MAIN || requested.value_or(1) > 0;
+                if (enabled == info->isEnabled() || (!enabled && !(info->getFlags() & AAP_BUS_FLAG_OPTIONAL)))
+                    continue;
+                const std::string name = info->getName();
+                auto error = instance->setBusEnabled(info->getId(), enabled);
+                if (!error.empty())
+                    Logger::global()->logWarning("AAP %s bus \"%s\" was not %s: %s",
+                                                 direction == AAP_PORT_DIRECTION_INPUT ? "input" : "output", name.c_str(),
+                                                 enabled ? "enabled" : "disabled", error.c_str());
             }
-        }
-        // Fixed-layout plugins may reject the request. Keep their actual layout in that case.
-        if (changed) {
-            auto error = instance->applyBusLayout(request);
-            if (!error.empty())
-                Logger::global()->logWarning("AAP bus layout request rejected: %s", error.c_str());
         }
     }
     inspectBuses();

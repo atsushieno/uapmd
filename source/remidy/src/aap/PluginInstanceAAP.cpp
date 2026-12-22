@@ -181,25 +181,54 @@ remidy::PluginInstanceAAP::configure(remidy::PluginInstance::ConfigurationReques
 
     use_double = configuration.dataType == AudioContentType::Float64;
 
+    refreshRealtimeRequirement();
     refreshTailLength();
     refreshLatency();
 
     return StatusCode::OK;
 }
 
+void remidy::PluginInstanceAAP::refreshRealtimeRequirement() {
+    if (!instance->getPluginInformation()->hasExtension(AAP_OFFLINE_RENDERING_EXTENSION_URI))
+        return;
+    auto result = instance->getStandardExtensions().isRealtimeProcessingRequired();
+    if (result.isOk())
+        requires_realtime_ = result.value;
+    else
+        Logger::global()->logWarning("%s: failed to query the realtime processing requirement: %s",
+                                     info()->displayName().c_str(), result.error.c_str());
+}
+
+bool remidy::PluginInstanceAAP::applyAudioProcessingMode() {
+    if (!instance->getPluginInformation()->hasExtension(AAP_OFFLINE_RENDERING_EXTENSION_URI))
+        return true;
+    if (offline_requested_ && !offline_applied_)
+        refreshRealtimeRequirement();
+    const bool offline = offline_requested_ && !requires_realtime_;
+    if (offline == offline_applied_)
+        return true;
+    if (instance->getInstanceState() == aap::PLUGIN_INSTANTIATION_STATE_ACTIVE)
+        instance->deactivate();
+    auto result = instance->getStandardExtensions().setOfflineMode(
+        offline ? AAP_OFFLINE_RENDERING_MODE_OFFLINE : AAP_OFFLINE_RENDERING_MODE_REALTIME);
+    if (!result.isOk() || result.value != AAP_OFFLINE_RENDERING_RESULT_OK) {
+        Logger::global()->logWarning("%s: failed to set %s processing mode: %s", info()->displayName().c_str(),
+                                     offline ? "offline" : "realtime", result.error.c_str());
+        return false;
+    }
+    offline_applied_ = offline;
+    return true;
+}
+
 void remidy::PluginInstanceAAP::setAudioProcessingMode(AudioProcessingMode mode) {
-    auto* instance = aapInstance();
-    if (!instance)
-        return; // FIXME: should we quietly finish?
-    if (instance->getInstanceState() != aap::PLUGIN_INSTANTIATION_STATE_INACTIVE)
-        return; // FIXME: should we quietly finish?
-    auto aapMode = mode == AudioProcessingMode::Realtime ? AAP_OFFLINE_RENDERING_MODE_REALTIME : AAP_OFFLINE_RENDERING_MODE_OFFLINE;
-    instance->getStandardExtensions().setOfflineMode(aapMode);
+    offline_requested_ = mode == AudioProcessingMode::Offline;
 }
 
 remidy::StatusCode remidy::PluginInstanceAAP::startProcessing() {
     auto* instance = aapInstance();
     if (!instance)
+        return StatusCode::FAILED_TO_START_PROCESSING;
+    if (!applyAudioProcessingMode())
         return StatusCode::FAILED_TO_START_PROCESSING;
     instance->activate();
     if (instance->getInstanceState() != aap::PLUGIN_INSTANTIATION_STATE_ACTIVE)
