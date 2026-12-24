@@ -397,6 +397,7 @@ namespace uapmd::sequencer_detail {
         projectClip->referenceId(clip.referenceId);
         projectClip->clipType(clip.clipType == ClipType::Midi ? "midi" : "audio");
         projectClip->tickResolution(clip.tickResolution);
+        projectClip->nrpnToParameterMapping(clip.nrpnToParameterMapping);
         projectClip->markers(clip.markers);
         projectClip->audioWarps(clip.audioWarps);
         projectClip->durationSamples(clip.durationSamples);
