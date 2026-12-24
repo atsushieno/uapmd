@@ -583,6 +583,7 @@ void populateProjectGraphPlugins(
     AudioPluginGraph& runtimeGraph,
     const std::function<AudioPluginInstanceAPI*(int32_t instanceId)>& resolveInstance,
     const AudioGraphProvider::PluginStateFileCallback& pluginStateFileCallback,
+    const std::function<uint8_t(int32_t instanceId)>& resolveGroup,
     std::unordered_map<int32_t, int32_t>& instanceToIndex)
 {
     graphData.clearPlugins();
@@ -608,6 +609,8 @@ void populateProjectGraphPlugins(
         nodeData.plugin_id = instance->pluginId();
         nodeData.format = instance->formatName();
         nodeData.display_name = instance->displayName();
+        if (const auto group = resolveGroup ? resolveGroup(instanceId) : uint8_t{0xFF}; group <= 15)
+            nodeData.group_index = group;
         graphData.addPlugin(std::move(nodeData));
 
         auto nodeIndex = graphData.plugins().size() - 1;
@@ -671,7 +674,8 @@ std::unique_ptr<UapmdProjectPluginGraphData> createSerializedProjectGraph(
     const std::vector<int32_t>& orderedInstanceIds,
     AudioPluginGraph& runtimeGraph,
     const std::function<AudioPluginInstanceAPI*(int32_t instanceId)>& resolveInstance,
-    const AudioGraphProvider::PluginStateFileCallback& pluginStateFileCallback)
+    const AudioGraphProvider::PluginStateFileCallback& pluginStateFileCallback,
+    const std::function<uint8_t(int32_t instanceId)>& resolveGroup)
 {
     auto graphData = createProjectGraphDataForProvider(provider);
     if (!graphData)
@@ -685,6 +689,7 @@ std::unique_ptr<UapmdProjectPluginGraphData> createSerializedProjectGraph(
             runtimeGraph,
             resolveInstance,
             pluginStateFileCallback,
+            resolveGroup,
             instanceToIndex);
     } else if (auto* dagGraph = dynamic_cast<UapmdAudioPluginFullDAGraphData*>(graphData.get())) {
         dagGraph->clearConnections();
@@ -694,6 +699,7 @@ std::unique_ptr<UapmdProjectPluginGraphData> createSerializedProjectGraph(
             runtimeGraph,
             resolveInstance,
             pluginStateFileCallback,
+            resolveGroup,
             instanceToIndex);
     }
 

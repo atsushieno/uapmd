@@ -168,6 +168,8 @@ namespace uapmd::sequencer_detail {
             const AudioGraphProviderRegistry& graph_providers;
             ProjectExtensionStore& extensions;
             std::function<uapmd_plugin_hosting::AudioPluginInstanceAPI*(int32_t instanceId)> resolve_instance;
+            // Returns 0xFF for an instance without a UMP group.
+            std::function<uint8_t(int32_t instanceId)> resolve_group;
             // Calls the receiver once, potentially on another thread.
             std::function<void(
                 uapmd_plugin_hosting::AudioPluginInstanceAPI& instance,

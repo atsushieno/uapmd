@@ -53,7 +53,9 @@ std::unique_ptr<UapmdProjectPluginGraphData> createSerializedProjectGraph(
     const std::vector<int32_t>& orderedInstanceIds,
     uapmd_graph::AudioPluginGraph& runtimeGraph,
     const std::function<uapmd_plugin_hosting::AudioPluginInstanceAPI*(int32_t instanceId)>& resolveInstance,
-    const AudioGraphProvider::PluginStateFileCallback& pluginStateFileCallback = {});
+    const AudioGraphProvider::PluginStateFileCallback& pluginStateFileCallback = {},
+    // Returns the instance's UMP group, or 0xFF when it has none.
+    const std::function<uint8_t(int32_t instanceId)>& resolveGroup = {});
 std::unique_ptr<UapmdProjectPluginGraphData> loadSerializedProjectGraph(
     const AudioGraphProvider& provider,
     UapmdProjectPluginGraphData& metadata,

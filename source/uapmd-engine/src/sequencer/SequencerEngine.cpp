@@ -2849,7 +2849,8 @@ namespace uapmd {
                 snapshot->data = createSerializedProjectGraph(*provider, ids, track.graph(), {},
                     [&snapshot](int32_t, size_t order, AudioPluginInstanceAPI*, const auto& setStateFile) {
                         snapshot->plugins.at(order).set_state_file = setStateFile;
-                    });
+                    },
+                    [&track](int32_t id) { return track.getInstanceGroup(id); });
                 if (!snapshot->data || std::ranges::any_of(snapshot->plugins, [](const auto& plugin) {
                         return !plugin.set_state_file;
                     }))

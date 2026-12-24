@@ -1302,7 +1302,8 @@ namespace uapmd::sequencer_detail {
                     .set_state_file = setStateFile,
                     .scope_label = scopeLabel
                 });
-            });
+            },
+            configuration_.resolve_group);
         if (!graphData)
             return;
         projectTrack.graph(std::move(graphData));

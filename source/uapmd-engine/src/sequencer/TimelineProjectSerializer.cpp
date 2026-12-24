@@ -38,6 +38,9 @@ namespace uapmd::timeline_detail {
             .resolve_instance = [this](int32_t instanceId) {
                 return engine_.getPluginInstance(instanceId);
             },
+            .resolve_group = [this](int32_t instanceId) {
+                return engine_.getInstanceGroup(instanceId);
+            },
             .request_plugin_state = [](AudioPluginInstanceAPI& instance, auto receiver) {
                 instance.requestState(StateContextType::Project, false, nullptr,
                     [receiver = std::move(receiver)](std::vector<uint8_t> state, std::string error, void*) {
