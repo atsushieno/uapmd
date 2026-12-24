@@ -361,13 +361,16 @@ namespace uapmd {
         };
 
         // RAII for the audio-thread side, so every return path in processAudio() clears it.
+        // Not entered when another thread is already inside; graphs and queues allow only one at a time.
         struct InProcessAudioScope {
             std::atomic<bool>& flag;
-            explicit InProcessAudioScope(std::atomic<bool>& f) : flag(f) {
-                flag.store(true, std::memory_order_seq_cst);
+            const bool entered;
+            explicit InProcessAudioScope(std::atomic<bool>& f)
+                : flag(f), entered(!f.exchange(true, std::memory_order_seq_cst)) {
             }
             ~InProcessAudioScope() {
-                flag.store(false, std::memory_order_release);
+                if (entered)
+                    flag.store(false, std::memory_order_release);
             }
         };
 
@@ -1427,7 +1430,7 @@ namespace uapmd {
         // main-thread mutation is in flight (see structure_mutation_active_).
         InProcessAudioScope inProcessAudio(in_process_audio_);
         const bool offline = offline_rendering_.load(std::memory_order_acquire);
-        if (structure_mutation_active_.load(std::memory_order_seq_cst)) {
+        if (!inProcessAudio.entered || structure_mutation_active_.load(std::memory_order_seq_cst)) {
             process.clearAudioOutputs();
             process.eventOut().position(0);
             return offline ? kProcessAudioRetry : 0;

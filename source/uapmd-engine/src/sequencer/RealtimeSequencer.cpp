@@ -42,6 +42,13 @@ uapmd::RealtimeSequencer::RealtimeSequencer(
     dispatcher->configure(umpBufferSizeInBytes, audioDevice, nullptr, nullptr, static_cast<uint32_t>(buffer_size_in_frames));
 
     dispatcher_callback_id_ = dispatcher->addCallback([this](uapmd::AudioProcessContext& process) {
+        // An offline render drives the engine from its own thread, and every block taken here would be missing from it.
+        if (sequencer->offlineRendering()) {
+            process.clearAudioOutputs();
+            process.eventIn().position(0);
+            process.eventOut().position(0);
+            return static_cast<uapmd_status_t>(0);
+        }
         // Delegate all master audio processing to SequencerEngine
         return sequencer->processAudio(process);
     });

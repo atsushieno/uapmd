@@ -162,6 +162,7 @@ namespace uapmd {
         virtual void setDefaultChannels(uint32_t inputChannels, uint32_t outputChannels) = 0;
         virtual void setSampleRate(int32_t sampleRate) = 0;
         virtual bool offlineRendering() const = 0;
+        // While enabled, RealtimeSequencer keeps its audio device silent instead of processing.
         virtual void offlineRendering(bool enabled) = 0;
         // Control-thread operation. Excludes audio callbacks while stopping,
         // selecting the mode and restarting this instance. Pass false only when
@@ -225,7 +226,7 @@ namespace uapmd {
         // RT plugin chain: calls AudioPluginGraph::processAudio() for every track, mixes
         // outputs, and runs the master track. In single-threaded builds this is called
         // after pumpAudio().
-        // An offline caller can retry the same block after a control-thread mutation.
+        // An offline caller can retry the same block after a control-thread mutation or an overlapping call.
         static constexpr uapmd_status_t kProcessAudioRetry = std::numeric_limits<uapmd_status_t>::min();
         virtual uapmd_status_t processAudio(AudioProcessContext& process) = 0;
 
