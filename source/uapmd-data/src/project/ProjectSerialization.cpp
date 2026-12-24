@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <fstream>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -265,7 +266,7 @@ namespace uapmd::sequencer_detail {
 
             return clip;
         }
-    } // namespace
+    inline constexpr std::string_view kOutputPannerExtensionId = "output-panners";
 
     std::filesystem::path extensionDataRoot(
         const std::filesystem::path& projectDir, std::string_view extensionId) {
@@ -484,6 +485,39 @@ namespace uapmd::sequencer_detail {
         return true;
     }
 
+    class FilesystemProjectSerializationWriteContext final : public ProjectSerializationWriteContext {
+        std::filesystem::path project_file_;
+        std::filesystem::path project_dir_;
+
+    public:
+        FilesystemProjectSerializationWriteContext(std::filesystem::path projectFile, std::filesystem::path projectDir);
+
+        std::filesystem::path projectFile() const override;
+        std::filesystem::path projectDirectory() const override;
+
+        bool writeExtensionFile(
+            std::string_view extensionId,
+            const std::filesystem::path& relativePath,
+            const std::vector<uint8_t>& data,
+            std::string& error) override;
+    };
+
+    class FilesystemProjectSerializationReadContext final : public ProjectSerializationReadContext {
+        std::filesystem::path project_file_;
+        std::filesystem::path project_dir_;
+
+    public:
+        FilesystemProjectSerializationReadContext(std::filesystem::path projectFile, std::filesystem::path projectDir);
+
+        std::filesystem::path projectFile() const override;
+        std::filesystem::path projectDirectory() const override;
+
+        std::optional<std::vector<uint8_t>> readExtensionFile(
+            std::string_view extensionId,
+            const std::filesystem::path& relativePath,
+            std::string& error) override;
+    };
+
     FilesystemProjectSerializationWriteContext::FilesystemProjectSerializationWriteContext(
         std::filesystem::path projectFile,
         std::filesystem::path projectDir)
@@ -680,6 +714,54 @@ namespace uapmd::sequencer_detail {
             return std::nullopt;
         }
         return std::vector<uint8_t>(bytes.begin(), bytes.end());
+    }
+
+    } // namespace
+
+    bool writeProjectTrackGraph(
+        UapmdProjectTrackData& track,
+        const AudioGraphProvider* provider,
+        UapmdProjectPluginGraphData* data,
+        const std::filesystem::path& projectDir,
+        const std::filesystem::path& graphDir,
+        const std::string& scopeLabel,
+        std::string& error) {
+        if (!provider) {
+            error = "The track's graph provider is unavailable";
+            return false;
+        }
+        std::vector<uint8_t> graphBytes;
+        if (!provider->saveProjectGraph(data, graphBytes)) {
+            error = std::format("Failed to serialize the graph of {}", scopeLabel);
+            return false;
+        }
+        const auto recordedPath = writeProjectGraphFile(projectDir, graphDir, scopeLabel, graphBytes, error);
+        if (recordedPath.empty())
+            return false;
+
+        auto graph = UapmdProjectPluginGraphData::create();
+        graph->graphType(provider->id());
+        graph->externalFile(recordedPath);
+        track.graph(std::move(graph));
+        return true;
+    }
+
+    bool writeUnresolvedProjectGraph(
+        UapmdProjectTrackData& track,
+        const std::string& graphType,
+        const std::vector<uint8_t>& payload,
+        const std::filesystem::path& projectDir,
+        const std::filesystem::path& graphDir,
+        const std::string& scopeLabel,
+        std::string& error) {
+        const auto recordedPath = writeProjectGraphFile(projectDir, graphDir, scopeLabel, payload, error);
+        if (recordedPath.empty())
+            return false;
+        auto graph = UapmdProjectPluginGraphData::create();
+        graph->graphType(graphType);
+        graph->externalFile(recordedPath);
+        track.graph(std::move(graph));
+        return true;
     }
 
     bool TrackPropertiesSerialization::saveProjectData(UapmdProjectData& project, std::string&) {
@@ -963,6 +1045,566 @@ namespace uapmd::sequencer_detail {
             }
         }
         return true;
+    }
+
+    // Filesystem work here can throw, which is reported as an ordinary failure.
+    bool ProjectSaveSession::begin(std::string& error) {
+        if (configuration_.project_file.empty()) {
+            error = "Project path is empty";
+            return false;
+        }
+        try {
+            project_dir_ = configuration_.project_file.parent_path();
+            if (!project_dir_.empty())
+                std::filesystem::create_directories(project_dir_);
+            clip_dir_ = project_dir_ / "clips";
+            plugin_state_dir_ = project_dir_ / "plugin_states";
+            graph_dir_ = project_dir_ / "graphs";
+            project_ = UapmdProjectData::create();
+            project_->settings() = configuration_.extensions.preservedSettings();
+            return true;
+        } catch (const std::exception& e) {
+            error = e.what();
+            return false;
+        }
+    }
+
+    bool ProjectSaveSession::addTrack(
+        int32_t trackIndex,
+        TimelineTrack& track,
+        const ProjectTrackSaveState* state,
+        std::string& error) {
+        try {
+            auto projectTrack = UapmdProjectTrackData::create();
+            projectTrack->referenceId(track.referenceId());
+
+            for (auto& clip : sortedTrackClips(track)) {
+                saved_clips_.push_back(clip);
+                if (configuration_.copy_media_files)
+                    clip.needsFileSave = true;
+                if (!serializeProjectClip(
+                        track,
+                        clip,
+                        *projectTrack,
+                        clip_lookup_,
+                        clip_dir_,
+                        project_dir_,
+                        std::format("track{}_clip_", trackIndex),
+                        configuration_.copy_media_files
+                            ? std::format("track{}_clip{}_", trackIndex, clip.clipId)
+                            : std::format("track{}_", trackIndex),
+                        std::format("Clip {} on track {}", clip.clipId, trackIndex),
+                        false,
+                        midi_export_counter_,
+                        configuration_.recovery_audio_path,
+                        error))
+                    return false;
+            }
+
+            if (state) {
+                projectTrack->volume(state->volume);
+                projectTrack->outputPanners(state->output_panners);
+                projectTrack->muted(state->muted);
+                projectTrack->solo(state->solo);
+            }
+
+            // Empty tracks can still carry authored mixer or presentation state.
+            const bool hasClips = !projectTrack->clips().empty();
+            const bool hasPlugins = state && !state->instance_ids.empty();
+            const bool hasMixerState = state
+                && (state->volume != 1.0
+                    || !projectTrack->outputPanners().empty()
+                    || state->muted
+                    || state->solo);
+            const auto& properties = track.properties();
+            const bool hasProperties = properties.color || !properties.path.empty()
+                || properties.order != static_cast<double>(trackIndex);
+            // A track holding a graph this build could not construct looks
+            // empty -- its plug-ins were never instantiated -- but dropping it
+            // would discard the very graph we are preserving.
+            const bool hasUnresolvedGraph = state && !state->unresolved_graph.empty();
+            if (!configuration_.preserve_empty_tracks && !hasClips && !hasPlugins && !hasMixerState
+                && !hasProperties && !hasUnresolvedGraph)
+                return true;
+
+            if (state)
+                queueGraph(*state, *projectTrack, std::format("track{}", trackIndex));
+            project_->addTrack(std::move(projectTrack));
+            return true;
+        } catch (const std::exception& e) {
+            error = e.what();
+            return false;
+        }
+    }
+
+    // The master track carries the tempo/time-signature map and project-wide
+    // markers. Only its MIDI clips are meaningful.
+    bool ProjectSaveSession::setMasterTrack(
+        TimelineTrack* track,
+        const ProjectTrackSaveState* state,
+        std::vector<ClipMarker> markers,
+        std::string& error) {
+        try {
+            auto* masterTrack = project_->masterTrack();
+            if (!masterTrack)
+                return true;
+
+            masterTrack->clips().clear();
+            masterTrack->markers(std::move(markers));
+            if (state) {
+                masterTrack->volume(state->volume);
+                masterTrack->outputPanners(state->output_panners);
+            }
+
+            if (track)
+                for (auto& clip : sortedTrackClips(*track)) {
+                    saved_clips_.push_back(clip);
+                    if (clip.clipType != ClipType::Midi)
+                        continue;
+                    if (configuration_.copy_media_files)
+                        clip.needsFileSave = true;
+                    if (!serializeProjectClip(
+                            *track,
+                            clip,
+                            *masterTrack,
+                            clip_lookup_,
+                            clip_dir_,
+                            project_dir_,
+                            "master_clip_",
+                            "",
+                            "Master clip",
+                            true,
+                            midi_export_counter_,
+                            {},
+                            error))
+                        return false;
+                }
+
+            if (state)
+                queueGraph(*state, *masterTrack, "master");
+            return true;
+        } catch (const std::exception& e) {
+            error = e.what();
+            return false;
+        }
+    }
+
+    void ProjectSaveSession::queueGraph(
+        const ProjectTrackSaveState& state,
+        UapmdProjectTrackData& projectTrack,
+        const std::string& scopeLabel) {
+        std::string error;
+        if (state.captured_graph) {
+            const auto& captured = *state.captured_graph;
+            for (size_t order = 0; order < captured.plugins.size(); ++order) {
+                const auto& plugin = captured.plugins[order];
+                const auto stateFile = writePluginStateBlob(
+                    project_dir_, plugin_state_dir_, scopeLabel, order,
+                    plugin.instance_id, plugin.state, error);
+                if (!error.empty())
+                    throw std::runtime_error(error);
+                plugin.set_state_file(stateFile);
+            }
+            // Write this snapshot now, before another save can set its sidecar paths.
+            const bool written = state.unresolved_graph.empty()
+                ? writeProjectTrackGraph(
+                    projectTrack, configuration_.graph_providers.get(captured.data->graphType()),
+                    captured.data, project_dir_, graph_dir_, scopeLabel, error)
+                : writeUnresolvedProjectGraph(
+                    projectTrack, state.unresolved_graph_type, state.unresolved_graph,
+                    project_dir_, graph_dir_, scopeLabel, error);
+            if (!written)
+                throw std::runtime_error(error);
+            return;
+        }
+
+        // A graph whose provider was unavailable at load time is carried
+        // through as-is. Re-serializing it from the substitute runtime graph
+        // would write it back as something less than it is.
+        if (!state.unresolved_graph.empty()) {
+            auto graphData = UapmdProjectPluginGraphData::create();
+            graphData->graphType(state.unresolved_graph_type);
+            projectTrack.graph(std::move(graphData));
+            pending_graphs_.push_back({&projectTrack, scopeLabel, state.unresolved_graph});
+            return;
+        }
+
+        const auto* provider = state.graph ? configuration_.graph_providers.get(*state.graph) : nullptr;
+        if (!provider)
+            return;
+        auto graphData = createSerializedProjectGraph(
+            *provider,
+            state.instance_ids,
+            *state.graph,
+            configuration_.resolve_instance,
+            [this, &scopeLabel](int32_t instanceId, size_t pluginOrder,
+                                uapmd_plugin_hosting::AudioPluginInstanceAPI* instance,
+                                const std::function<void(const std::string& relativePath)>& setStateFile) {
+                if (setStateFile)
+                    setStateFile({});
+                pending_states_.push_back({
+                    .instance_id = instanceId,
+                    .plugin_order = pluginOrder,
+                    .instance = instance,
+                    .display_name = instance->displayName(),
+                    .set_state_file = setStateFile,
+                    .scope_label = scopeLabel
+                });
+            });
+        if (!graphData)
+            return;
+        projectTrack.graph(std::move(graphData));
+        pending_graphs_.push_back({&projectTrack, scopeLabel, {}});
+    }
+
+    // A clip's position may be expressed relative to another clip, so anchors
+    // are linked only once every clip has been written to the document.
+    void ProjectSaveSession::linkClipAnchors() {
+        for (const auto& clip : saved_clips_) {
+            auto clipIt = clip_lookup_.find(clip.referenceId);
+            if (clipIt == clip_lookup_.end())
+                continue;
+
+            const auto timeReference = clip.timeReference(configuration_.sample_rate);
+            UapmdTimelinePosition pos{};
+            if (!timeReference.referenceId.empty()) {
+                auto anchorIt = clip_lookup_.find(timeReference.referenceId);
+                if (anchorIt != clip_lookup_.end())
+                    pos.anchor = anchorIt->second;
+            }
+            pos.origin = timeReference.type == TimeReferenceType::ContainerEnd
+                ? UapmdAnchorOrigin::End
+                : UapmdAnchorOrigin::Start;
+            pos.samples = static_cast<uint64_t>(std::max<int64_t>(0,
+                TimelinePosition::fromSeconds(
+                    timeReference.offset, configuration_.sample_rate).samples));
+            clipIt->second->position(pos);
+        }
+    }
+
+    void ProjectSaveSession::write(Completion completion) {
+        linkClipAnchors();
+        captureNextPluginState(std::move(completion));
+    }
+
+    // Walks the queued plug-ins one at a time, writing each one's opaque state
+    // to its own file. Plug-ins report state asynchronously, so this drives
+    // itself forward from each callback and hands over to the final write when
+    // the queue is exhausted.
+    void ProjectSaveSession::captureNextPluginState(Completion completion) {
+        // Queued captures contain references to live plug-ins and tracks.
+        // An edit may have replaced them while a plug-in was responding.
+        if (configuration_.still_current && !configuration_.still_current()) {
+            completion(false, "Project changed while capturing autosave state");
+            return;
+        }
+        if (next_pending_state_ >= pending_states_.size()) {
+            std::string error;
+            const bool written = writeFiles(error);
+            completion(written, std::move(error));
+            return;
+        }
+
+        auto received = [self = shared_from_this(), completion = std::move(completion)](
+                std::vector<uint8_t> state, std::string error) {
+            const bool needsKnownState = !error.empty() && state.empty();
+            if (!self->configuration_.still_current && !needsKnownState) {
+                self->storePluginState(std::move(state), std::move(error), completion);
+                return;
+            }
+            self->configuration_.dispatch_to_model_thread(
+                [self, completion, state = std::move(state), error = std::move(error)]() mutable {
+                    self->storePluginState(std::move(state), std::move(error), std::move(completion));
+                });
+        };
+        configuration_.request_plugin_state(
+            *pending_states_[next_pending_state_].instance, std::move(received));
+    }
+
+    void ProjectSaveSession::storePluginState(
+        std::vector<uint8_t> state, std::string error, Completion completion) {
+        const auto& pending = pending_states_[next_pending_state_];
+        if (!error.empty()) {
+            // A dead or frozen plug-in must not keep the rest of the project from being saved.
+            if (state.empty())
+                state = configuration_.last_known_plugin_state(pending.instance_id);
+            const auto warning = std::format("{} ({}) {}", pending.display_name, pending.scope_label,
+                state.empty()
+                    ? "could not report its settings, and they were not saved."
+                    : "could not report its settings. The last known ones were saved.");
+            remidy::Logger::global()->logWarning("Project save: %s %s", warning.c_str(), error.c_str());
+            if (!warning_.empty())
+                warning_ += '\n';
+            warning_ += warning;
+            if (state.empty()) {
+                ++next_pending_state_;
+                captureNextPluginState(std::move(completion));
+                return;
+            }
+        }
+
+        std::string writeError;
+        const auto relativePath = writePluginStateBlob(
+            project_dir_, plugin_state_dir_, pending.scope_label,
+            pending.plugin_order, pending.instance_id, state, writeError);
+        if (!writeError.empty()) {
+            completion(false, std::move(writeError));
+            return;
+        }
+        if (pending.set_state_file)
+            pending.set_state_file(relativePath);
+        ++next_pending_state_;
+        captureNextPluginState(std::move(completion));
+    }
+
+    // Everything that can only happen once every plug-in has reported its
+    // state: the graphs, the extension sidecars, and the project file itself.
+    bool ProjectSaveSession::writeFiles(std::string& error) {
+        for (const auto& pending : pending_graphs_) {
+            auto* data = pending.track->graph();
+            if (!data)
+                continue;
+            const bool written = pending.unresolved_graph.empty()
+                ? writeProjectTrackGraph(
+                    *pending.track, configuration_.graph_providers.get(data->graphType()), data,
+                    project_dir_, graph_dir_, pending.scope_label, error)
+                : writeUnresolvedProjectGraph(
+                    *pending.track, data->graphType(), pending.unresolved_graph,
+                    project_dir_, graph_dir_, pending.scope_label, error);
+            if (!written)
+                return false;
+        }
+
+        if (!configuration_.extensions.saveProjectData(*project_, error))
+            return false;
+        if (!UapmdProjectDataWriter::write(project_.get(), configuration_.project_file)) {
+            error = "Failed to write project file";
+            return false;
+        }
+        FilesystemProjectSerializationWriteContext pannerContext(configuration_.project_file, project_dir_);
+        if (!saveOutputPanners(*project_, pannerContext, error)) {
+            error = "Failed to save output panners: " + error;
+            return false;
+        }
+        return configuration_.extensions.saveExtensionData(configuration_.project_file, project_dir_, error);
+    }
+
+    std::optional<std::vector<uint8_t>> readPluginStateFile(const std::filesystem::path& file) {
+        std::ifstream input(file, std::ios::binary);
+        if (!input)
+            return std::nullopt;
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(input), {});
+    }
+
+    bool ProjectLoadSession::read(const std::filesystem::path& projectFile, std::string& error) {
+        if (projectFile.empty()) {
+            error = "Project path is empty";
+            return false;
+        }
+        project_ = UapmdProjectDataReader::read(projectFile);
+        if (!project_) {
+            error = "Failed to parse project file";
+            return false;
+        }
+        project_file_ = projectFile;
+        project_dir_ = projectFile.parent_path();
+        FilesystemProjectSerializationReadContext pannerContext(project_file_, project_dir_);
+        std::string pannerError;
+        if (!loadOutputPanners(*project_, pannerContext, pannerError)) {
+            error = "Failed to load output panners: " + pannerError;
+            return false;
+        }
+        if (auto* masterTrack = project_->masterTrack())
+            has_master_track_clips_ = !masterTrack->clips().empty();
+        return true;
+    }
+
+    ProjectTrackGraphPlan ProjectLoadSession::planTrackGraph(
+        UapmdProjectTrackData& track,
+        const AudioGraphProviderRegistry& providers) const {
+        ProjectTrackGraphPlan plan;
+        auto* graphData = track.graph();
+        if (!graphData)
+            return plan;
+        const auto externalGraphFile = graphData->externalFile();
+        const AudioGraphProvider* provider = nullptr;
+
+        if (externalGraphFile.empty())
+            // Nothing to try-load: the graph came inline with the project file
+            // and the reader already parsed it. The recorded type is all we
+            // have to go on.
+            provider = providers.get(graphData->graphType());
+        else {
+            const auto graphFile = makeAbsolutePath(project_dir_, externalGraphFile);
+            std::vector<uint8_t> graphBytes;
+            std::ifstream graphInput(graphFile, std::ios::binary);
+            if (graphInput)
+                graphBytes.assign(std::istreambuf_iterator<char>(graphInput), {});
+
+            // Which provider can load this is decided by asking them, not by
+            // matching the recorded graph type: a graph written by one provider
+            // is often loadable by another, and the one that wrote it may not
+            // exist in this build.
+            auto loaded = graphBytes.empty()
+                ? LoadedProjectGraph{}
+                : providers.loadWithAnyProvider(*graphData, graphBytes);
+
+            if (loaded.provider) {
+                provider = loaded.provider;
+                // Record who actually loaded it, so that materializing the
+                // runtime graph and saving it again both use the same provider
+                // rather than re-deriving from a type nothing here can serve.
+                loaded.data->graphType(provider->id());
+                track.graph(std::move(loaded.data));
+                graphData = track.graph();
+            } else if (!graphBytes.empty()) {
+                // No provider could load it -- typically an addin that supplied
+                // this graph type is absent or disabled. The project data is
+                // rebuilt from scratch on save, so the live track has to carry
+                // the bytes for saving to write them back untouched.
+                std::cerr << "Warning: No audio graph provider could load graph type \""
+                          << graphData->graphType()
+                          << "\". The track runs with the default graph; its saved "
+                             "graph is preserved unchanged." << std::endl;
+                plan.unresolved_graph_type = graphData->graphType();
+                plan.unresolved_graph = std::move(graphBytes);
+                return plan;
+            } else {
+                std::cerr << "Warning: Failed to read external graph file "
+                          << graphFile << ". Falling back to embedded graph data." << std::endl;
+                provider = providers.get(graphData->graphType());
+            }
+        }
+
+        if (!provider)
+            return plan;
+        for (auto& node : provider->getPluginNodeDataListFrom(graphData)) {
+            if (node.format.empty()) {
+                std::cerr << "Warning: Skipping plugin node with missing format while loading project." << std::endl;
+                continue;
+            }
+            auto stateFile = node.state_file.empty()
+                ? std::filesystem::path{}
+                : makeAbsolutePath(project_dir_, node.state_file);
+            plan.plugins.push_back({std::move(node), std::move(stateFile)});
+        }
+        return plan;
+    }
+
+    std::filesystem::path ProjectLoadSession::clipFile(UapmdProjectClipData& clip) const {
+        return makeAbsolutePath(project_dir_, clip.file());
+    }
+
+    std::unique_ptr<AudioFileReader> ProjectLoadSession::openAudioClip(
+        UapmdProjectClipData& clip,
+        uint32_t channelCount,
+        double sampleRate,
+        std::string& error) const {
+        const auto file = clipFile(clip);
+        if (file.empty()) {
+            // A missing audio file is replaced by silence of the recorded
+            // length, so the rest of the project still loads.
+            const int64_t durationSamples = std::max<int64_t>(
+                1,
+                clip.durationSamples() > 0 ? clip.durationSamples() : static_cast<int64_t>(sampleRate));
+            return std::make_unique<SilentAudioFileReader>(
+                static_cast<uint64_t>(durationSamples),
+                std::max<uint32_t>(1, channelCount),
+                static_cast<uint32_t>(sampleRate));
+        }
+        auto reader = createAudioFileReaderFromPath(file.string());
+        if (!reader)
+            error = std::format("Failed to open audio clip {}", file.string());
+        return reader;
+    }
+
+    MidiClipReader::ClipInfo ProjectLoadSession::readMidiClip(UapmdProjectClipData& clip) const {
+        MidiClipReader::ClipInfo info;
+        const auto file = clipFile(clip);
+        if (file.empty())
+            info.error = "MIDI clip is missing file path";
+        else
+            info = MidiClipReader::readAnyFormat(file);
+        if (!info.success && info.error.empty())
+            info.error = "Failed to parse MIDI clip";
+        return info;
+    }
+
+    void ProjectLoadSession::clipLoaded(UapmdProjectClipData& clip, TimelineTrack& track, int32_t clipId) {
+        const auto* loaded = track.clipManager().getClip(clipId);
+        loaded_clips_[&clip] = {&track, clipId, loaded ? loaded->referenceId : std::string{}};
+    }
+
+    void ProjectLoadSession::restoreMidiClipMetadata(
+        UapmdProjectClipData& clip, const std::optional<std::string>& name) {
+        const auto it = loaded_clips_.find(&clip);
+        if (it == loaded_clips_.end())
+            return;
+        const auto clipId = it->second.clip_id;
+        auto& manager = it->second.track->clipManager();
+        // Clip creation supplies a default for an empty name; an explicit
+        // empty metadata value must survive a round-trip as well.
+        if (name && name->empty()) {
+            const bool needsSave = manager.clipNeedsFileSave(clipId);
+            manager.setClipName(clipId, "");
+            manager.setClipNeedsFileSave(clipId, needsSave);
+        }
+        if (auto* loaded = manager.getClip(clipId)) {
+            loaded->markers = clip.markers();
+            loaded->audioWarps = clip.audioWarps();
+        }
+    }
+
+    // The clip's own source offset and length. Loading a clip gives it its
+    // source's full length from the beginning; a trimmed or resized clip was
+    // saved with something else.
+    void ProjectLoadSession::restoreClipExtent(UapmdProjectClipData& clip) {
+        const auto it = loaded_clips_.find(&clip);
+        if (it == loaded_clips_.end())
+            return;
+        const auto clipId = it->second.clip_id;
+        auto& manager = it->second.track->clipManager();
+        const auto* loaded = manager.getClip(clipId);
+        if (!loaded)
+            return;
+        if (clip.sourceOffsetSamples() > 0)
+            manager.setClipSourceOffset(clipId, clip.sourceOffsetSamples());
+        if (clip.durationSamples() > 0 && clip.durationSamples() != loaded->durationSamples)
+            manager.resizeClip(clipId, clip.durationSamples());
+    }
+
+    std::string ProjectLoadSession::loadedReferenceId(UapmdProjectClipData& clip) const {
+        const auto it = loaded_clips_.find(&clip);
+        return it == loaded_clips_.end() ? std::string{} : it->second.reference_id;
+    }
+
+    void ProjectLoadSession::linkClipAnchors(double sampleRate) {
+        const auto link = [this, sampleRate](UapmdProjectClipData* clip) {
+            const auto loadedIt = loaded_clips_.find(clip);
+            if (loadedIt == loaded_clips_.end())
+                return;
+
+            const auto pos = clip->position();
+            TimeReference anchor = TimeReference::fromContainerStart();
+            if (auto* anchorClip = dynamic_cast<UapmdProjectClipData*>(pos.anchor))
+                anchor.referenceId = loadedReferenceId(*anchorClip);
+            anchor.type = pos.origin == UapmdAnchorOrigin::End
+                ? TimeReferenceType::ContainerEnd
+                : TimeReferenceType::ContainerStart;
+            anchor.offset = TimelinePosition(static_cast<int64_t>(pos.samples)).toSeconds(sampleRate);
+            auto& manager = loadedIt->second.track->clipManager();
+            manager.setClipAnchor(loadedIt->second.clip_id, anchor, sampleRate);
+            manager.setClipPosition(
+                loadedIt->second.clip_id,
+                TimelinePosition(static_cast<int64_t>(clip->absolutePositionInSamples())));
+        };
+
+        for (auto* track : project_->tracks())
+            for (auto& clip : track->clips())
+                link(clip.get());
+        if (auto* masterTrack = project_->masterTrack())
+            for (auto& clip : masterTrack->clips())
+                link(clip.get());
     }
 
 } // namespace uapmd::sequencer_detail

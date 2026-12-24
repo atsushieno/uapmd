@@ -23,7 +23,6 @@
 
 #include <remidy/detail/event-loop.hpp>
 #include "TimelineHistoryValues.hpp"
-#include "TimelineProjectStaging.hpp"
 #include "TimelineProjectSerializer.hpp"
 #include "TimelineProperties.hpp"
 #include "ProjectCommandsImpl.hpp"

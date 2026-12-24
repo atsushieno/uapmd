@@ -1,36 +1,30 @@
 #pragma once
 
-// Reading and writing .uapmd projects.
+// The live half of reading and writing .uapmd projects.
 //
-// A save has to wait for every plug-in to hand back its opaque state and for
-// every graph to be written; a load has to recreate tracks, clips and plug-ins
-// under the identities they were saved with. Neither is a timeline concern,
-// so this owns that work and reaches back into the timeline only through the
-// public TimelineFacade surface plus the small Host interface below.
+// uapmd-data's ProjectSaveSession and ProjectLoadSession own the files. This
+// describes the live tracks and plug-ins to a save, and recreates them under
+// the identities they were saved with on a load, reaching the timeline only
+// through the public TimelineFacade surface plus the small Host interface below.
 //
 // Private to the timeline facade implementation.
 
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <uapmd-data/uapmd-data.hpp>
 #include "uapmd-engine/uapmd-engine.hpp"
-#include "TimelineProjectStaging.hpp"
 
 namespace uapmd::timeline_detail {
 
     // State shared by the phases of one project load, defined in the
     // implementation file because nothing outside it needs the details.
     struct ProjectLoadRun;
-    struct ProjectSaveBuild;
-
-    // Reports one save's outcome exactly once, from whichever asynchronous
-    // branch finishes first.
-    using ProjectSaveCompletion = std::function<void(TimelineFacade::ProjectResult)>;
 
     // What a serializer needs from the timeline that TimelineFacade does not
     // already expose. Everything here is either timeline-private state or a
@@ -135,37 +129,17 @@ namespace uapmd::timeline_detail {
             std::string& error);
 
     private:
-        // One project save, in order. The document is built synchronously;
-        // everything after that waits on plug-ins reporting their state.
-        bool beginProjectSave(PendingProjectSaveContext& operation, std::string& error);
-        bool buildProjectDocument(
-            PendingProjectSaveContext& operation,
-            const TimelineFacade::ProjectSaveOptions& options,
+        bool canSaveProject(std::string& error) const;
+        bool addTracksToSave(
+            sequencer_detail::ProjectSaveSession& session,
+            const std::vector<int32_t>& excludedTrackIndexes,
             std::string& error);
-        bool serializeTracks(
-            PendingProjectSaveContext& operation,
-            const TimelineFacade::ProjectSaveOptions& options,
-            ProjectSaveBuild& build,
-            std::string& error);
-        bool serializeMasterTrack(
-            PendingProjectSaveContext& operation,
-            ProjectSaveBuild& build,
-            std::string& error);
-        void applySerializedClipAnchors(ProjectSaveBuild& build);
-        void runPendingPluginStateCaptures(
-            std::shared_ptr<PendingProjectSaveContext> operation,
-            ProjectSaveCompletion complete);
-        void writeSerializedProject(
-            std::shared_ptr<PendingProjectSaveContext> operation,
-            const ProjectSaveCompletion& complete);
-        void finishSuccessfulSave(
-            PendingProjectSaveContext& operation,
-            const ProjectSaveCompletion& complete);
+        std::optional<sequencer_detail::ProjectTrackSaveState> captureTrackSaveState(SequencerTrack* track) const;
 
         // One project load, in order. Each phase reads and extends the run
         // state; a phase that finds run.error already set does nothing, which
         // is how a failure part-way through stops the rest without unwinding.
-        bool beginProjectLoad(ProjectLoadRun& run);
+
         // Rejects a document replacement that must not start now, reporting
         // the reason through `error`. `action` names what the caller is doing,
         // for the message. Shared by a load and a new project.
@@ -177,7 +151,7 @@ namespace uapmd::timeline_detail {
         SequencerTrack* resolveLoadedSequencerTrack(int32_t trackIndex);
         void queuePluginLoadsForTrack(
             ProjectLoadRun& run,
-            UapmdProjectTrackData* projectTrack,
+            UapmdProjectTrackData& projectTrack,
             int32_t trackIndex);
         void restoreLoadedPluginState(
             int32_t instanceId,
@@ -192,23 +166,12 @@ namespace uapmd::timeline_detail {
             ProjectLoadRun& run,
             UapmdProjectClipData& clip,
             int32_t trackIndex);
-        void restoreClipExtent(ProjectLoadRun& run, UapmdProjectClipData& clip);
         void restoreMasterTrackClips(ProjectLoadRun& run);
-        void applyLoadedClipAnchors(ProjectLoadRun& run);
         void installLoadCompletion(ProjectLoadRun& run);
         void finalizeLoadedProject(
-            const std::filesystem::path& projectFile,
-            const std::filesystem::path& projectDir,
-            const std::shared_ptr<UapmdProjectData>& project,
-            std::vector<ClipMarker> masterTrackMarkers,
+            sequencer_detail::ProjectLoadSession& session,
             const TimelineFacade::ProjectLoadCallback& callback);
         void runQueuedPluginLoads(ProjectLoadRun& run);
-
-        void queueProjectGraphSerialization(
-            PendingProjectSaveContext& operation,
-            SequencerTrack* sequencerTrack,
-            UapmdProjectTrackData& projectTrack,
-            const std::string& scopeLabel);
     };
 
 } // namespace uapmd::timeline_detail

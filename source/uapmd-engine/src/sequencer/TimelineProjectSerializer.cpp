@@ -1,76 +1,107 @@
 #include "TimelineProjectSerializer.hpp"
 
-#include <charconv>
-#include <unordered_set>
-#include <fstream>
+#include <algorithm>
 #include <iostream>
 
 #include "PluginReloadGraph.hpp"
 #include "uapmd-plugin-hosting/uapmd-plugin-hosting.hpp"
 
-// Project loading and saving: staging asynchronous plug-in state and graph
-// serialization on the way out, and recreating the document on the way in.
+// The live half of project loading and saving: describing tracks and plug-ins to
+// a save, and recreating them on a load. uapmd-data owns the files themselves.
 
 using namespace uapmd_plugin_hosting;
 
 namespace uapmd::timeline_detail {
 
-    // The clips written so far during one save, keyed by reference id, so that
-    // a clip anchored to another can be linked once both exist in the document.
-    struct ProjectSaveBuild {
-        struct SerializedTrackClips {
-            int32_t trackIndex{0};
-            std::vector<ClipData> clips;
-        };
-
-        std::filesystem::path clipDir;
-        std::unordered_map<std::string, UapmdProjectClipData*> clipLookup;
-        std::vector<SerializedTrackClips> tracks;
-        size_t midiExportCounter{0};
-        bool copy_media_files{false};
-    };
+    namespace {
+        void runOnMainThread(std::function<void()> task) {
+            if (remidy::EventLoop::runningOnMainThread())
+                task();
+            else
+                remidy::EventLoop::enqueueTaskOnMainThread(std::move(task));
+        }
+    }
 
     void TimelineProjectSerializer::saveProject(
         const std::filesystem::path& projectFile,
         TimelineFacade::ProjectSaveOptions options,
         TimelineFacade::ProjectSaveCallback callback) {
-        auto operation = std::make_shared<PendingProjectSaveContext>();
-        operation->project_file = projectFile;
-        operation->emit_document_event = options.emitDocumentEvent;
-        operation->mark_history_saved = options.markHistorySaved;
-        operation->history_state_id = facade_.commands().history().state().currentStateId;
+        const auto historyStateId = facade_.commands().history().state().currentStateId;
+        sequencer_detail::ProjectSaveSession::Configuration configuration{
+            .project_file = projectFile,
+            .sample_rate = host_.sampleRate(),
+            .copy_media_files = options.copy_media_files,
+            .preserve_empty_tracks = options.preserve_empty_tracks,
+            .recovery_audio_path = options.recovery_audio_path,
+            .graph_providers = facade_.audioGraphProviderRegistry(),
+            .extensions = host_.projectExtensions(),
+            .resolve_instance = [this](int32_t instanceId) {
+                return engine_.getPluginInstance(instanceId);
+            },
+            .request_plugin_state = [](AudioPluginInstanceAPI& instance, auto receiver) {
+                instance.requestState(StateContextType::Project, false, nullptr,
+                    [receiver = std::move(receiver)](std::vector<uint8_t> state, std::string error, void*) {
+                        receiver(std::move(state), std::move(error));
+                    });
+            },
+            .last_known_plugin_state = [this](int32_t instanceId) {
+                return host_.lastKnownPluginState(instanceId);
+            },
+            .dispatch_to_model_thread = runOnMainThread
+        };
         if (options.recovery_audio_path)
-            operation->recovery_revision = facade_.projectDocumentEvents().currentRevision();
-        operation->callback = std::move(callback);
+            configuration.still_current = [this, historyStateId,
+                                           revision = facade_.projectDocumentEvents().currentRevision()] {
+                const auto history = facade_.commands().history().state();
+                return revision == facade_.projectDocumentEvents().currentRevision()
+                    && history.currentStateId == historyStateId && !history.busy
+                    && !history.compoundOpen && !history.gestureOpen && !facade_.hasPendingPluginMutations();
+            };
 
-        // Reports exactly once, from whichever asynchronous branch finishes
-        // first. Plug-in state capture has several failure exits.
+        auto session = std::make_shared<sequencer_detail::ProjectSaveSession>(std::move(configuration));
         active_saves_.fetch_add(1, std::memory_order_acq_rel);
-        ProjectSaveCompletion complete = [this, operation](TimelineFacade::ProjectResult result) mutable {
+        const auto complete = [this, callback = std::move(callback)](TimelineFacade::ProjectResult result) {
             active_saves_.fetch_sub(1, std::memory_order_acq_rel);
-            auto callback = std::move(operation->callback);
             if (callback)
                 callback(std::move(result));
         };
 
         std::string error;
-        if (!beginProjectSave(*operation, error)) {
+        if (!canSaveProject(error) || !session->begin(error)
+            || !addTracksToSave(*session, options.excludedTrackIndexes, error)) {
             complete({false, std::move(error)});
             return;
         }
-        if (!buildProjectDocument(*operation, options, error)) {
-            complete({false, std::move(error)});
-            return;
-        }
-        // Everything remaining depends on plug-in state, which arrives
-        // asynchronously.
-        runPendingPluginStateCaptures(operation, std::move(complete));
+        session->write([this, session = session.get(), projectFile, historyStateId, complete,
+                        markHistorySaved = options.markHistorySaved,
+                        emitDocumentEvent = options.emitDocumentEvent](bool success, std::string error) {
+            if (!success) {
+                complete({false, std::move(error)});
+                return;
+            }
+            // Marking history and announcing the save touch the document, so they
+            // run on the model thread even when the last plug-in reported from
+            // another one.
+            runOnMainThread([this, projectFile, historyStateId, complete, markHistorySaved,
+                             emitDocumentEvent, warning = session->warning()] {
+                if (markHistorySaved)
+                    facade_.commands().history().markStateSaved(historyStateId);
+                if (emitDocumentEvent) {
+                    ProjectDocumentEvent savedEvent(
+                        ProjectDocumentEventKind::ProjectSaved, "project-saved");
+                    savedEvent.setProjectId(projectFile.string())
+                        .setDetail("source.file", projectFile.string());
+                    if (!warning.empty())
+                        savedEvent.setDetail("warning", warning);
+                    host_.emitProjectDocumentEvent(std::move(savedEvent));
+                }
+                complete({true, {}});
+            });
+        });
     }
 
     // Rejects a save that cannot start. Nothing has been written at this point.
-    bool TimelineProjectSerializer::beginProjectSave(
-        PendingProjectSaveContext& operation,
-        std::string& error) {
+    bool TimelineProjectSerializer::canSaveProject(std::string& error) const {
         if (engine_.isReloadingPlugins()) {
             error = "Wait for plugin reload to finish before saving the project";
             return false;
@@ -83,368 +114,50 @@ namespace uapmd::timeline_detail {
             error = "Wait for the pending undo operation before saving the project";
             return false;
         }
-        if (operation.project_file.empty()) {
-            error = "Project path is empty";
-            return false;
-        }
         return true;
     }
 
-    // Builds the whole in-memory project document, and queues the plug-in
-    // state and graph writes that can only run asynchronously. Filesystem
-    // work here can throw, which is reported as an ordinary failure.
-    bool TimelineProjectSerializer::buildProjectDocument(
-        PendingProjectSaveContext& operation,
-        const TimelineFacade::ProjectSaveOptions& options,
+    bool TimelineProjectSerializer::addTracksToSave(
+        sequencer_detail::ProjectSaveSession& session,
+        const std::vector<int32_t>& excludedTrackIndexes,
         std::string& error) {
-        try {
-            operation.project_dir = operation.project_file.parent_path();
-            if (!operation.project_dir.empty())
-                std::filesystem::create_directories(operation.project_dir);
-            operation.plugin_state_dir = operation.project_dir / "plugin_states";
-            operation.graph_dir = operation.project_dir / "graphs";
-            operation.project = UapmdProjectData::create();
-            operation.project->settings() = host_.projectExtensions().preservedSettings();
-
-            ProjectSaveBuild build;
-            build.clipDir = operation.project_dir / "clips";
-            build.copy_media_files = options.copy_media_files;
-
-            if (!serializeTracks(operation, options, build, error))
-                return false;
-            if (!serializeMasterTrack(operation, build, error))
-                return false;
-            applySerializedClipAnchors(build);
-            return true;
-        } catch (const std::exception& e) {
-            error = e.what();
-            return false;
-        }
-    }
-
-    bool TimelineProjectSerializer::serializeTracks(
-        PendingProjectSaveContext& operation,
-        const TimelineFacade::ProjectSaveOptions& options,
-        ProjectSaveBuild& build,
-        std::string& error) {
-        const std::unordered_set<int32_t> excludedTrackIndexes(
-            options.excludedTrackIndexes.begin(),
-            options.excludedTrackIndexes.end());
-
         auto sequencerTracks = engine_.tracks();
         auto timelineTracks = facade_.tracks();
-        for (size_t trackIndex = 0; trackIndex < timelineTracks.size(); ++trackIndex) {
-            if (excludedTrackIndexes.contains(static_cast<int32_t>(trackIndex)))
+        for (size_t i = 0; i < timelineTracks.size(); ++i) {
+            const auto trackIndex = static_cast<int32_t>(i);
+            if (!timelineTracks[i] || std::ranges::find(excludedTrackIndexes, trackIndex) != excludedTrackIndexes.end())
                 continue;
-
-            auto* timelineTrack = timelineTracks[trackIndex];
-            if (!timelineTrack)
-                continue;
-
-            auto projectTrack = UapmdProjectTrackData::create();
-            projectTrack->referenceId(timelineTrack->referenceId());
-            auto clips = sequencer_detail::sortedTrackClips(*timelineTrack);
-            build.tracks.push_back(ProjectSaveBuild::SerializedTrackClips{
-                static_cast<int32_t>(trackIndex),
-                clips});
-
-            for (auto clip : clips) {
-                if (build.copy_media_files)
-                    clip.needsFileSave = true;
-                if (!sequencer_detail::serializeProjectClip(
-                        *timelineTrack,
-                        clip,
-                        *projectTrack,
-                        build.clipLookup,
-                        build.clipDir,
-                        operation.project_dir,
-                        std::format("track{}_clip_", trackIndex),
-                        build.copy_media_files
-                            ? std::format("track{}_clip{}_", trackIndex, clip.clipId)
-                            : std::format("track{}_", trackIndex),
-                        std::format("Clip {} on track {}", clip.clipId, trackIndex),
-                        false,
-                        build.midiExportCounter,
-                        options.recovery_audio_path,
-                        error))
-                    return false;
-            }
-
-            SequencerTrack* sequencerTrack = trackIndex < sequencerTracks.size()
-                ? sequencerTracks[trackIndex]
-                : nullptr;
-            if (sequencerTrack) {
-                projectTrack->volume(sequencerTrack->trackGain());
-                projectTrack->outputPanners(sequencerTrack->outputPanners());
-                projectTrack->muted(sequencerTrack->muted());
-                projectTrack->solo(sequencerTrack->solo());
-            }
-
-            // Empty tracks can still carry authored mixer or presentation state.
-            const bool hasClips = !projectTrack->clips().empty();
-            const bool hasPlugins = sequencerTrack && !sequencerTrack->orderedInstanceIds().empty();
-            const bool hasMixerState = sequencerTrack
-                && (sequencerTrack->trackGain() != 1.0
-                    || !projectTrack->outputPanners().empty()
-                    || sequencerTrack->muted()
-                    || sequencerTrack->solo());
-            const auto& properties = timelineTrack->properties();
-            const bool hasProperties = properties.color || !properties.path.empty()
-                || properties.order != static_cast<double>(trackIndex);
-            // A track holding a graph this build could not construct looks
-            // empty -- its plug-ins were never instantiated -- but dropping it
-            // would discard the very graph we are preserving.
-            const bool hasUnresolvedGraph = sequencerTrack
-                && !sequencerTrack->unresolvedGraphPayload().empty();
-            if (!options.preserve_empty_tracks && !hasClips && !hasPlugins && !hasMixerState
-                && !hasProperties && !hasUnresolvedGraph)
-                continue;
-
-            queueProjectGraphSerialization(
-                operation,
-                sequencerTrack,
-                *projectTrack,
-                std::format("track{}", trackIndex));
-
-            operation.project->addTrack(std::move(projectTrack));
+            const auto state = captureTrackSaveState(i < sequencerTracks.size() ? sequencerTracks[i] : nullptr);
+            if (!session.addTrack(trackIndex, *timelineTracks[i], state ? &*state : nullptr, error))
+                return false;
         }
-        return true;
+        const auto masterState = captureTrackSaveState(engine_.masterTrack());
+        return session.setMasterTrack(facade_.masterTimelineTrack(),
+            masterState ? &*masterState : nullptr, engine_.masterTrackMarkers(), error);
     }
 
-    // The master track carries the tempo/time-signature map and project-wide
-    // markers. Only its MIDI clips are meaningful.
-    bool TimelineProjectSerializer::serializeMasterTrack(
-        PendingProjectSaveContext& operation,
-        ProjectSaveBuild& build,
-        std::string& error) {
-        auto* masterTrack = operation.project->masterTrack();
-        if (!masterTrack)
-            return true;
-
-        masterTrack->clips().clear();
-        masterTrack->markers(engine_.masterTrackMarkers());
-        if (auto* sequencerMaster = engine_.masterTrack()) {
-            masterTrack->volume(sequencerMaster->trackGain());
-            masterTrack->outputPanners(sequencerMaster->outputPanners());
-        }
-
-        if (auto* masterTimelineTrack = facade_.masterTimelineTrack()) {
-            auto clips = sequencer_detail::sortedTrackClips(*masterTimelineTrack);
-            build.tracks.push_back(ProjectSaveBuild::SerializedTrackClips{
-                kMasterTrackIndex,
-                clips});
-
-            for (auto clip : clips) {
-                if (clip.clipType != ClipType::Midi)
-                    continue;
-                if (build.copy_media_files)
-                    clip.needsFileSave = true;
-                if (!sequencer_detail::serializeProjectClip(
-                        *masterTimelineTrack,
-                        clip,
-                        *masterTrack,
-                        build.clipLookup,
-                        build.clipDir,
-                        operation.project_dir,
-                        "master_clip_",
-                        "",
-                        "Master clip",
-                        true,
-                        build.midiExportCounter,
-                        {},
-                        error))
-                    return false;
-            }
-        }
-
-        queueProjectGraphSerialization(
-            operation,
-            engine_.masterTrack(),
-            *masterTrack,
-            "master");
-        return true;
-    }
-
-    // A clip's position may be expressed relative to another clip, so anchors
-    // are linked only once every clip has been written to the document.
-    void TimelineProjectSerializer::applySerializedClipAnchors(ProjectSaveBuild& build) {
-        for (const auto& serializedTrack : build.tracks) {
-            for (const auto& clip : serializedTrack.clips) {
-                auto clipIt = build.clipLookup.find(clip.referenceId);
-                if (clipIt == build.clipLookup.end())
-                    continue;
-
-                const auto timeReference = clip.timeReference(host_.sampleRate());
-                UapmdTimelinePosition pos{};
-                if (!timeReference.referenceId.empty()) {
-                    auto anchorIt = build.clipLookup.find(timeReference.referenceId);
-                    if (anchorIt != build.clipLookup.end())
-                        pos.anchor = anchorIt->second;
-                }
-                pos.origin = timeReference.type == TimeReferenceType::ContainerEnd
-                    ? UapmdAnchorOrigin::End
-                    : UapmdAnchorOrigin::Start;
-                pos.samples = static_cast<uint64_t>(std::max<int64_t>(0,
-                    TimelinePosition::fromSeconds(
-                        timeReference.offset, host_.sampleRate()).samples));
-                clipIt->second->position(pos);
-            }
-        }
-    }
-
-    // Walks the queued plug-ins one at a time, writing each one's opaque state
-    // to its own file. Plug-ins report state asynchronously, so this drives
-    // itself forward from each callback and hands over to the final write when
-    // the queue is exhausted.
-    void TimelineProjectSerializer::runPendingPluginStateCaptures(
-        std::shared_ptr<PendingProjectSaveContext> operation,
-        ProjectSaveCompletion complete) {
-        if (operation->recovery_revision) {
-            const auto history = facade_.commands().history().state();
-            // Queued captures contain references to live plug-ins and tracks.
-            // An edit may have replaced them while a plug-in was responding.
-            if (*operation->recovery_revision != facade_.projectDocumentEvents().currentRevision()
-                || history.currentStateId != operation->history_state_id || history.busy
-                || history.compoundOpen || history.gestureOpen || facade_.hasPendingPluginMutations()) {
-                complete({false, "Project changed while capturing autosave state"});
-                return;
-            }
-        }
-        if (operation->next_pending_state >= operation->pending_states.size()) {
-            writeSerializedProject(operation, complete);
-            return;
-        }
-
-        const auto& pending = operation->pending_states[operation->next_pending_state];
-        auto storeState = [this, operation, complete](std::vector<uint8_t> state, std::string error) {
-            const auto& pending = operation->pending_states[operation->next_pending_state];
-            if (!error.empty()) {
-                // A dead or frozen plug-in must not keep the rest of the project from being saved.
-                if (state.empty())
-                    state = host_.lastKnownPluginState(pending.instance_id);
-                auto warning = std::format("{} ({}) {}", pending.instance->displayName(), pending.scope_label,
-                    state.empty()
-                        ? "could not report its settings, and they were not saved."
-                        : "could not report its settings. The last known ones were saved.");
-                remidy::Logger::global()->logWarning("Project save: %s %s", warning.c_str(), error.c_str());
-                if (!operation->warning.empty())
-                    operation->warning += '\n';
-                operation->warning += warning;
-                if (state.empty()) {
-                    ++operation->next_pending_state;
-                    runPendingPluginStateCaptures(operation, complete);
-                    return;
-                }
-            }
-
-            std::string writeError;
-            auto relativePath = sequencer_detail::writePluginStateBlob(
-                operation->project_dir, operation->plugin_state_dir, pending.scope_label,
-                pending.plugin_order, pending.instance_id, state, writeError);
-            if (!writeError.empty()) {
-                complete({false, std::move(writeError)});
-                return;
-            }
-            if (pending.set_state_file)
-                pending.set_state_file(relativePath);
-            ++operation->next_pending_state;
-            runPendingPluginStateCaptures(operation, complete);
+    std::optional<sequencer_detail::ProjectTrackSaveState>
+    TimelineProjectSerializer::captureTrackSaveState(SequencerTrack* track) const {
+        if (!track)
+            return std::nullopt;
+        sequencer_detail::ProjectTrackSaveState state{
+            .volume = track->trackGain(),
+            .output_panners = track->outputPanners(),
+            .muted = track->muted(),
+            .solo = track->solo(),
+            .graph = &track->graph(),
+            .instance_ids = track->orderedInstanceIds(),
+            .unresolved_graph_type = track->unresolvedGraphType(),
+            .unresolved_graph = track->unresolvedGraphPayload()
         };
-        auto captured = [operation, storeState = std::move(storeState)](
-                std::vector<uint8_t> state, std::string error, void*) {
-            const bool needsKnownState = !error.empty() && state.empty();
-            if ((operation->recovery_revision || needsKnownState) && !remidy::EventLoop::runningOnMainThread()) {
-                remidy::EventLoop::enqueueTaskOnMainThread(
-                    [storeState, state = std::move(state), error = std::move(error)]() mutable {
-                        storeState(std::move(state), std::move(error));
-                    });
-                return;
-            }
-            storeState(std::move(state), std::move(error));
-        };
-        pending.instance->requestState(StateContextType::Project, false, nullptr, std::move(captured));
+        if (const auto* snapshot = pendingPluginReloadGraph(engine_, *track)) {
+            auto& captured = state.captured_graph.emplace();
+            captured.data = snapshot->data.get();
+            for (const auto& plugin : snapshot->plugins)
+                captured.plugins.push_back({plugin.id, plugin.fragment.state, plugin.set_state_file});
+        }
+        return state;
     }
-
-    // Everything that can only happen once every plug-in has reported its
-    // state: the graphs, the extension sidecars, and the project file itself.
-    void TimelineProjectSerializer::writeSerializedProject(
-        std::shared_ptr<PendingProjectSaveContext> operation,
-        const ProjectSaveCompletion& complete) {
-        for (const auto& pendingGraph : operation->pending_graphs) {
-            if (!pendingGraph.track || !pendingGraph.sequencer_track || !pendingGraph.track->graph())
-                continue;
-            std::string graphWriteError;
-            if (!saveProjectGraph(
-                    pendingGraph.track,
-                    pendingGraph.sequencer_track,
-                    operation->project_dir,
-                    operation->graph_dir,
-                    pendingGraph.scope_label,
-                    graphWriteError)) {
-                complete({false, std::move(graphWriteError)});
-                return;
-            }
-        }
-
-        std::string projectDataError;
-        if (!host_.projectExtensions().saveProjectData(*operation->project, projectDataError)) {
-            complete({false, std::move(projectDataError)});
-            return;
-        }
-        if (!UapmdProjectDataWriter::write(operation->project.get(), operation->project_file)) {
-            complete({false, "Failed to write project file"});
-            return;
-        }
-        std::string extensionError;
-        sequencer_detail::FilesystemProjectSerializationWriteContext pannerContext(
-            operation->project_file, operation->project_dir);
-        if (!sequencer_detail::saveOutputPanners(*operation->project, pannerContext, extensionError)) {
-            complete({false, "Failed to save output panners: " + extensionError});
-            return;
-        }
-        if (!host_.projectExtensions().saveExtensionData(
-                operation->project_file, operation->project_dir, extensionError)) {
-            complete({false, std::move(extensionError)});
-            return;
-        }
-
-        // Marking history and announcing the save touch the document, so they
-        // run on the model thread even when the last plug-in reported from
-        // another one.
-        auto finish = [this, operation, complete]() mutable {
-            finishSuccessfulSave(*operation, complete);
-        };
-        if (remidy::EventLoop::runningOnMainThread())
-            finish();
-        else
-            remidy::EventLoop::enqueueTaskOnMainThread(std::move(finish));
-    }
-
-    void TimelineProjectSerializer::finishSuccessfulSave(
-        PendingProjectSaveContext& operation,
-        const ProjectSaveCompletion& complete) {
-        if (operation.mark_history_saved)
-            facade_.commands().history().markStateSaved(operation.history_state_id);
-        if (operation.emit_document_event) {
-            ProjectDocumentEvent savedEvent(
-                ProjectDocumentEventKind::ProjectSaved, "project-saved");
-            savedEvent.setProjectId(operation.project_file.string())
-                .setDetail("source.file", operation.project_file.string());
-            if (!operation.warning.empty())
-                savedEvent.setDetail("warning", operation.warning);
-            host_.emitProjectDocumentEvent(std::move(savedEvent));
-        }
-        complete({true, {}});
-    }
-
-    // A clip that was created during a load, together with the identity it
-    // received, so that anchors expressed against another clip can be
-    // resolved once every clip exists.
-    struct LoadedClipRef {
-        TimelineTrack* track{nullptr};
-        int32_t clipId{-1};
-        std::string clipReferenceId;
-    };
 
     // One asynchronous plug-in instantiation, queued during setup and run in
     // order afterwards.
@@ -458,13 +171,8 @@ namespace uapmd::timeline_detail {
     // releasing it at the end fires completion when no plug-in is still
     // outstanding.
     struct ProjectLoadRun {
-        std::filesystem::path file;
-        std::filesystem::path dir;
-        std::unique_ptr<UapmdProjectData> project;
-        UapmdProjectTrackData* masterTrack{nullptr};
-        std::vector<ClipMarker> masterTrackMarkers;
-        bool hasExplicitMasterTrackClips{false};
-        std::unordered_map<UapmdProjectClipData*, LoadedClipRef> loadedClips;
+        std::shared_ptr<sequencer_detail::ProjectLoadSession> session{
+            std::make_shared<sequencer_detail::ProjectLoadSession>()};
 
         std::shared_ptr<std::vector<ProjectPluginLoadStep>> pluginSteps{
             std::make_shared<std::vector<ProjectPluginLoadStep>>()};
@@ -481,15 +189,18 @@ namespace uapmd::timeline_detail {
         const std::filesystem::path& projectFile,
         TimelineFacade::ProjectLoadCallback callback) {
         ProjectLoadRun run;
-        run.file = projectFile;
+        // Until the reset below, a failure leaves the current document untouched.
+        if (!canReplaceDocument("loading a project", run.error) || !run.session->read(projectFile, run.error)) {
+            callback({false, std::move(run.error)});
+            return;
+        }
         run.callback = std::move(callback);
 
-        if (!beginProjectLoad(run))
-            return;
-        resetDocument(run.file);
+        resetDocument(projectFile);
         restoreProjectTracks(run);
         restoreMasterTrackClips(run);
-        applyLoadedClipAnchors(run);
+        if (run.error.empty())
+            run.session->linkClipAnchors(host_.sampleRate());
         installLoadCompletion(run);
         runQueuedPluginLoads(run);
 
@@ -525,40 +236,6 @@ namespace uapmd::timeline_detail {
         host_.notifyTimelineChanged();
         engine_.setMasterTrackMarkers({});
         callback({true, {}});
-    }
-
-    // Rejects a load that cannot start and parses the project file. Returns
-    // false after invoking the callback, in which case the document has not
-    // been touched.
-    bool TimelineProjectSerializer::beginProjectLoad(ProjectLoadRun& run) {
-        std::string replaceError;
-        if (!canReplaceDocument("loading a project", replaceError)) {
-            run.callback({false, std::move(replaceError)});
-            return false;
-        }
-        if (run.file.empty()) {
-            run.callback({false, "Project path is empty"});
-            return false;
-        }
-
-        run.project = UapmdProjectDataReader::read(run.file);
-        if (!run.project) {
-            run.callback({false, "Failed to parse project file"});
-            return false;
-        }
-        run.dir = run.file.parent_path();
-        sequencer_detail::FilesystemProjectSerializationReadContext pannerContext(run.file, run.dir);
-        std::string pannerError;
-        if (!sequencer_detail::loadOutputPanners(*run.project, pannerContext, pannerError)) {
-            run.callback({false, "Failed to load output panners: " + pannerError});
-            return false;
-        }
-        run.masterTrack = run.project->masterTrack();
-        if (run.masterTrack) {
-            run.masterTrackMarkers = run.masterTrack->markers();
-            run.hasExplicitMasterTrackClips = !run.masterTrack->clips().empty();
-        }
-        return true;
     }
 
     // A replacement discards work that a busy renderer or a command still in
@@ -643,67 +320,13 @@ namespace uapmd::timeline_detail {
 
     void TimelineProjectSerializer::queuePluginLoadsForTrack(
         ProjectLoadRun& run,
-        UapmdProjectTrackData* projectTrack,
+        UapmdProjectTrackData& projectTrack,
         int32_t trackIndex) {
-        if (!projectTrack)
-            return;
-        auto* graphData = projectTrack->graph();
-        if (!graphData)
-            return;
-        auto externalGraphFile = graphData->externalFile();
-        const AudioGraphProvider* provider = nullptr;
-
-        if (externalGraphFile.empty())
-            // Nothing to try-load: the graph came inline with the project file
-            // and the reader already parsed it. The recorded type is all we
-            // have to go on.
-            provider = facade_.audioGraphProviderRegistry().get(graphData->graphType());
-        else {
-            auto resolvedGraphFile = sequencer_detail::makeAbsolutePath(run.dir, externalGraphFile);
-            std::vector<uint8_t> graphBytes;
-            std::ifstream graphInput(resolvedGraphFile, std::ios::binary);
-            if (graphInput)
-                graphBytes.assign(std::istreambuf_iterator<char>(graphInput), {});
-
-            // Which provider can load this is decided by asking them, not by
-            // matching the recorded graph type: a graph written by one provider
-            // is often loadable by another, and the one that wrote it may not
-            // exist in this build.
-            auto loaded = graphBytes.empty()
-                ? LoadedProjectGraph{}
-                : facade_.audioGraphProviderRegistry().loadWithAnyProvider(*graphData, graphBytes);
-
-            if (loaded.provider) {
-                provider = loaded.provider;
-                // Record who actually loaded it, so that materializing the
-                // runtime graph and saving it again both use the same provider
-                // rather than re-deriving from a type nothing here can serve.
-                loaded.data->graphType(provider->id());
-                projectTrack->graph(std::move(loaded.data));
-                graphData = projectTrack->graph();
-            } else if (!graphBytes.empty()) {
-                // No provider could load it -- typically an addin that supplied
-                // this graph type is absent or disabled. Keep the bytes on the
-                // runtime track so that saving writes them back untouched
-                // instead of replacing the graph with the substitute the track
-                // ends up running. The project data here is rebuilt from
-                // scratch on save, so it cannot be the one that carries them.
-                if (auto* sequencerTrack = resolveLoadedSequencerTrack(trackIndex))
-                    sequencerTrack->unresolvedGraph(graphData->graphType(), std::move(graphBytes));
-                std::cerr << "Warning: No audio graph provider could load graph type \""
-                          << graphData->graphType()
-                          << "\". The track runs with the default graph; its saved "
-                             "graph is preserved unchanged." << std::endl;
-                return;
-            } else {
-                std::cerr << "Warning: Failed to read external graph file "
-                          << resolvedGraphFile << ". Falling back to embedded graph data." << std::endl;
-                provider = facade_.audioGraphProviderRegistry().get(graphData->graphType());
-            }
-        }
-
-        if (!provider)
-            return;
+        auto plan = run.session->planTrackGraph(projectTrack, facade_.audioGraphProviderRegistry());
+        if (!plan.unresolved_graph.empty())
+            if (auto* sequencerTrack = resolveLoadedSequencerTrack(trackIndex))
+                sequencerTrack->unresolvedGraph(
+                    std::move(plan.unresolved_graph_type), std::move(plan.unresolved_graph));
 
         auto* pluginHost = engine_.pluginHost();
         std::vector<uapmd_plugin_hosting::AudioPluginCatalogEntry> catalogEntries;
@@ -731,14 +354,10 @@ namespace uapmd::timeline_detail {
             return resolvedId;
         };
 
-        for (const auto& plugin : provider->getPluginNodeDataListFrom(graphData)) {
-            if (plugin.format.empty()) {
-                std::cerr << "Warning: Skipping plugin node with missing format while loading project." << std::endl;
-                continue;
-            }
+        for (const auto& load : plan.plugins) {
+            const auto& plugin = load.node;
             std::string format = plugin.format;
             std::string pluginId = plugin.plugin_id;
-            std::string stateFile = plugin.state_file;
             // Restore the node under the identity it was saved with, so that
             // ARA archives and saved graph connections reconnect.
             std::string nodeId = plugin.node_id;
@@ -759,23 +378,19 @@ namespace uapmd::timeline_detail {
                 continue;
             }
 
-            std::filesystem::path resolvedState;
-            if (!stateFile.empty())
-                resolvedState = sequencer_detail::makeAbsolutePath(run.dir, stateFile);
-
             const std::string pluginLabel = pluginName.empty() ? pluginId : pluginName;
 
             run.pluginSteps->push_back(
                 [this, trackIndex, format = std::move(format), pluginId = std::move(pluginId),
-                 fallbackId = std::move(fallbackId), resolvedState, groupIndex, pluginLabel,
+                 fallbackId = std::move(fallbackId), stateFile = load.state_file, groupIndex, pluginLabel,
                  nodeId = std::move(nodeId)](
                     std::function<void()> done) mutable {
-                    auto restore = [this, resolvedState, groupIndex, pluginLabel, format,
+                    auto restore = [this, stateFile, groupIndex, pluginLabel, format,
                                     done = std::move(done)](
                             int32_t instanceId, const std::string& error,
                             const std::string& loadedPluginId) mutable {
                         restoreLoadedPluginState(
-                            instanceId, error, resolvedState, groupIndex, pluginLabel,
+                            instanceId, error, stateFile, groupIndex, pluginLabel,
                             loadedPluginId, format);
                         if (done)
                             done();
@@ -835,19 +450,18 @@ namespace uapmd::timeline_detail {
                       << " while restoring state for " << pluginLabel << std::endl;
             return;
         }
-        std::ifstream f(stateFile, std::ios::binary);
-        if (!f) {
+        auto data = sequencer_detail::readPluginStateFile(stateFile);
+        if (!data) {
             std::cerr << "Warning: Failed to open state file for plugin "
                       << pluginLabel << ": " << stateFile << std::endl;
             return;
         }
-        std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), {});
-        instance->loadStateSync(data);
-        host_.setLastKnownPluginState(instanceId, std::move(data));
+        instance->loadStateSync(*data);
+        host_.setLastKnownPluginState(instanceId, std::move(*data));
     }
 
     void TimelineProjectSerializer::restoreProjectTracks(ProjectLoadRun& run) {
-        auto& tracks = run.project->tracks();
+        auto& tracks = run.session->project().tracks();
         for (size_t i = 0; i < tracks.size() && run.error.empty(); ++i) {
             // Restore the track under the identity it was saved with, so that
             // anything keyed by it (ARA persistent IDs, frozen track state)
@@ -860,35 +474,16 @@ namespace uapmd::timeline_detail {
                 return;
             }
 
-            queuePluginLoadsForTrack(run, tracks[i], trackIndex);
+            queuePluginLoadsForTrack(run, *tracks[i], trackIndex);
 
             for (auto& clip : tracks[i]->clips()) {
                 if (!clip)
                     continue;
                 if (!restoreTrackClip(run, *clip, trackIndex))
                     return;
-                restoreClipExtent(run, *clip);
+                run.session->restoreClipExtent(*clip);
             }
         }
-    }
-
-    // The clip's own source offset and length. Loading a clip gives it its
-    // source's full length from the beginning; a trimmed or resized clip was
-    // saved with something else.
-    void TimelineProjectSerializer::restoreClipExtent(
-        ProjectLoadRun& run,
-        UapmdProjectClipData& clip) {
-        const auto it = run.loadedClips.find(&clip);
-        if (it == run.loadedClips.end() || !it->second.track)
-            return;
-        auto& manager = it->second.track->clipManager();
-        const auto* loaded = manager.getClip(it->second.clipId);
-        if (!loaded)
-            return;
-        if (clip.sourceOffsetSamples() > 0)
-            manager.setClipSourceOffset(it->second.clipId, clip.sourceOffsetSamples());
-        if (clip.durationSamples() > 0 && clip.durationSamples() != loaded->durationSamples)
-            manager.resizeClip(it->second.clipId, clip.durationSamples());
     }
 
     // Recreates one clip on an already-created track. Returns false when the
@@ -904,59 +499,28 @@ namespace uapmd::timeline_detail {
         TimelinePosition position;
         position.samples = static_cast<int64_t>(clip.absolutePositionInSamples());
 
-        const auto clipType = clip.clipType();
-        std::filesystem::path resolvedPath = clip.file();
-        if (!resolvedPath.empty())
-            resolvedPath = sequencer_detail::makeAbsolutePath(run.dir, resolvedPath);
-
+        const auto file = run.session->clipFile(clip);
         auto* timelineTrack = facade_.tracks()[static_cast<size_t>(trackIndex)];
 
-        if (clipType != "midi") {
-            std::unique_ptr<AudioFileReader> reader;
-            std::string filepath;
-            if (resolvedPath.empty()) {
-                // A missing audio file is replaced by silence of the recorded
-                // length, so the rest of the project still loads.
-                const int64_t durationSamples = std::max<int64_t>(
-                    1,
-                    clip.durationSamples() > 0
-                        ? clip.durationSamples()
-                        : static_cast<int64_t>(host_.sampleRate()));
-                const uint32_t channelCount = std::max<uint32_t>(1, timelineTrack->channelCount());
-                reader = std::make_unique<SilentAudioFileReader>(
-                    static_cast<uint64_t>(durationSamples),
-                    channelCount,
-                    static_cast<uint32_t>(host_.sampleRate()));
-            } else {
-                reader = createAudioFileReaderFromPath(resolvedPath.string());
-                if (!reader) {
-                    run.error = std::format("Failed to open audio clip {}", resolvedPath.string());
-                    return false;
-                }
-                filepath = resolvedPath.string();
-            }
+        if (clip.clipType() != "midi") {
+            auto reader = run.session->openAudioClip(
+                clip, timelineTrack->channelCount(), host_.sampleRate(), run.error);
+            if (!reader)
+                return false;
             auto loadResult = host_.addAudioClipToTimelineTrack(
-                *timelineTrack, position, std::move(reader), filepath,
+                *timelineTrack, position, std::move(reader), file.string(),
                 clip.markers(), clip.audioWarps());
             if (!loadResult.success) {
                 run.error = loadResult.error.empty() ? "Failed to load audio clip" : loadResult.error;
                 return false;
             }
-            auto* loadedClip = timelineTrack->clipManager().getClip(loadResult.clipId);
-            run.loadedClips[&clip] = LoadedClipRef{
-                timelineTrack,
-                loadResult.clipId,
-                loadedClip ? loadedClip->referenceId : std::string{}};
+            run.session->clipLoaded(clip, *timelineTrack, loadResult.clipId);
             return true;
         }
 
-        if (resolvedPath.empty()) {
-            run.error = "MIDI clip is missing file path";
-            return false;
-        }
-        auto clipInfo = MidiClipReader::readAnyFormat(resolvedPath);
+        auto clipInfo = run.session->readMidiClip(clip);
         if (!clipInfo.success) {
-            run.error = clipInfo.error.empty() ? "Failed to parse MIDI clip" : clipInfo.error;
+            run.error = clipInfo.error;
             return false;
         }
 
@@ -979,7 +543,7 @@ namespace uapmd::timeline_detail {
                 clipTempo,
                 std::move(musicalClip.tempo_changes),
                 std::move(musicalClip.time_signature_changes),
-                musicalClip.name.value_or(resolvedPath.filename().string()),
+                musicalClip.name.value_or(file.filename().string()),
                 clip.nrpnToParameterMapping(),
                 separated.hasMasterTrackClip(),
                 ProjectMutationOrigin::Load);
@@ -987,35 +551,20 @@ namespace uapmd::timeline_detail {
                 run.error = loadResult.error.empty() ? "Failed to load MIDI clip" : loadResult.error;
                 return false;
             }
-            // Clip creation supplies a default for an empty name; an explicit
-            // empty metadata value must survive a round-trip as well.
-            if (musicalClip.name && musicalClip.name->empty()) {
-                auto& manager = timelineTrack->clipManager();
-                const bool needsSave = manager.clipNeedsFileSave(loadResult.clipId);
-                manager.setClipName(loadResult.clipId, "");
-                manager.setClipNeedsFileSave(loadResult.clipId, needsSave);
-            }
-            auto* loadedClip = timelineTrack->clipManager().getClip(loadResult.clipId);
-            if (loadedClip) {
-                loadedClip->markers = clip.markers();
-                loadedClip->audioWarps = clip.audioWarps();
-            }
-            run.loadedClips[&clip] = LoadedClipRef{
-                timelineTrack,
-                loadResult.clipId,
-                loadedClip ? loadedClip->referenceId : std::string{}};
+            run.session->clipLoaded(clip, *timelineTrack, loadResult.clipId);
+            run.session->restoreMidiClipMetadata(clip, musicalClip.name);
         }
 
         // Only synthesise a master-track clip when the project did not save
         // its own; otherwise the saved one is authoritative.
-        if (!run.hasExplicitMasterTrackClips && separated.hasMasterTrackClip()) {
+        if (!run.session->hasMasterTrackClips() && separated.hasMasterTrackClip()) {
             auto masterLoadResult = facade_.addMasterMidiClip(
                 position, {}, {},
                 masterClip.tick_resolution,
                 masterClip.tempo,
                 std::move(masterClip.tempo_changes),
                 std::move(masterClip.time_signature_changes),
-                std::format("{} Meta", resolvedPath.filename().string()),
+                std::format("{} Meta", file.filename().string()),
                 false, "",
                 ProjectMutationOrigin::Load);
             if (!masterLoadResult.success) {
@@ -1025,11 +574,10 @@ namespace uapmd::timeline_detail {
             }
             // Anchor the meta clip to the clip it came from, so they move
             // together.
-            auto refIt = run.loadedClips.find(&clip);
-            if (refIt != run.loadedClips.end() && !refIt->second.clipReferenceId.empty())
+            if (auto referenceId = run.session->loadedReferenceId(clip); !referenceId.empty())
                 facade_.masterTimelineTrack()->clipManager().setClipAnchor(
                     masterLoadResult.clipId,
-                    TimeReference::fromContainerStart(refIt->second.clipReferenceId, 0.0),
+                    TimeReference::fromContainerStart(std::move(referenceId), 0.0),
                     host_.sampleRate());
         }
         return true;
@@ -1037,17 +585,16 @@ namespace uapmd::timeline_detail {
 
     // The master track carries the project's tempo and time-signature map.
     void TimelineProjectSerializer::restoreMasterTrackClips(ProjectLoadRun& run) {
-        if (!run.error.empty() || !run.masterTrack)
+        auto* masterTrack = run.session->project().masterTrack();
+        if (!run.error.empty() || !masterTrack)
             return;
-        queuePluginLoadsForTrack(run, run.masterTrack, kMasterTrackIndex);
-        for (auto& clip : run.masterTrack->clips()) {
+        queuePluginLoadsForTrack(run, *masterTrack, kMasterTrackIndex);
+        for (auto& clip : masterTrack->clips()) {
             if (!clip || clip->clipType() != "midi")
                 continue;
             host_.stageClipReferenceId(clip->referenceId());
-            auto resolvedPath = sequencer_detail::makeAbsolutePath(run.dir, clip->file());
-            if (resolvedPath.empty())
-                continue;
-            auto clipInfo = MidiClipReader::readAnyFormat(resolvedPath);
+            const auto file = run.session->clipFile(*clip);
+            auto clipInfo = run.session->readMidiClip(*clip);
             if (!clipInfo.success)
                 continue;
             double clipTempo = clipInfo.tempo_changes.empty()
@@ -1066,75 +613,18 @@ namespace uapmd::timeline_detail {
                 clipTempo,
                 std::move(clipInfo.tempo_changes),
                 std::move(clipInfo.time_signature_changes),
-                clipInfo.name.value_or(resolvedPath.filename().string()),
+                clipInfo.name.value_or(file.filename().string()),
                 false,
-                resolvedPath.string(),
+                file.string(),
                 ProjectMutationOrigin::Load);
             if (!masterLoadResult.success) {
                 run.error = masterLoadResult.error.empty()
                     ? "Failed to load master track clip" : masterLoadResult.error;
                 return;
             }
-            if (clipInfo.name && clipInfo.name->empty()) {
-                auto& manager = facade_.masterTimelineTrack()->clipManager();
-                const bool needsSave = manager.clipNeedsFileSave(masterLoadResult.clipId);
-                manager.setClipName(masterLoadResult.clipId, "");
-                manager.setClipNeedsFileSave(masterLoadResult.clipId, needsSave);
-            }
-            auto* loadedClip =
-                facade_.masterTimelineTrack()->clipManager().getClip(masterLoadResult.clipId);
-            if (loadedClip) {
-                loadedClip->markers = clip->markers();
-                loadedClip->audioWarps = clip->audioWarps();
-            }
-            run.loadedClips[clip.get()] = LoadedClipRef{
-                facade_.masterTimelineTrack(),
-                masterLoadResult.clipId,
-                loadedClip ? loadedClip->referenceId : std::string{}};
+            run.session->clipLoaded(*clip, *facade_.masterTimelineTrack(), masterLoadResult.clipId);
+            run.session->restoreMidiClipMetadata(*clip, clipInfo.name);
         }
-    }
-
-    // Anchors may reference another clip, so they can only be resolved once
-    // every clip in the project exists.
-    void TimelineProjectSerializer::applyLoadedClipAnchors(ProjectLoadRun& run) {
-        if (!run.error.empty())
-            return;
-
-        auto applyAnchor = [this, &run](UapmdProjectClipData* projectClip) {
-            if (!projectClip)
-                return;
-            auto loadedIt = run.loadedClips.find(projectClip);
-            if (loadedIt == run.loadedClips.end())
-                return;
-            auto* targetTrack = loadedIt->second.track;
-            if (!targetTrack)
-                return;
-
-            auto pos = projectClip->position();
-            TimeReference anchor = TimeReference::fromContainerStart();
-            if (auto* anchorClip = dynamic_cast<UapmdProjectClipData*>(pos.anchor)) {
-                auto anchorIt = run.loadedClips.find(anchorClip);
-                if (anchorIt != run.loadedClips.end())
-                    anchor.referenceId = anchorIt->second.clipReferenceId;
-            }
-            anchor.type = pos.origin == UapmdAnchorOrigin::End
-                ? TimeReferenceType::ContainerEnd
-                : TimeReferenceType::ContainerStart;
-            anchor.offset =
-                TimelinePosition(static_cast<int64_t>(pos.samples)).toSeconds(host_.sampleRate());
-            targetTrack->clipManager().setClipAnchor(
-                loadedIt->second.clipId, anchor, host_.sampleRate());
-            targetTrack->clipManager().setClipPosition(
-                loadedIt->second.clipId,
-                TimelinePosition(static_cast<int64_t>(projectClip->absolutePositionInSamples())));
-        };
-
-        for (auto* projectTrack : run.project->tracks())
-            for (auto& clip : projectTrack->clips())
-                applyAnchor(clip.get());
-        if (run.masterTrack)
-            for (auto& clip : run.masterTrack->clips())
-                applyAnchor(clip.get());
     }
 
     // Installs what runs once every queued plug-in has finished. This must
@@ -1150,22 +640,10 @@ namespace uapmd::timeline_detail {
             return;
         }
 
-        auto sharedProject = std::shared_ptr<UapmdProjectData>(std::move(run.project));
-        auto finish = [this,
-                       projectFile = run.file,
-                       projectDir = run.dir,
-                       sharedProject = std::move(sharedProject),
-                       markers = std::move(run.masterTrackMarkers),
-                       callback = std::move(run.callback)]() mutable {
-            finalizeLoadedProject(projectFile, projectDir, sharedProject, std::move(markers), callback);
-        };
         // Completion touches the document, so it always runs on the model
         // thread even when the last plug-in finished on another one.
-        *run.finish = [finish = std::move(finish)]() mutable {
-            if (remidy::EventLoop::runningOnMainThread())
-                finish();
-            else
-                remidy::EventLoop::enqueueTaskOnMainThread(std::move(finish));
+        *run.finish = [this, session = run.session, callback = std::move(run.callback)] {
+            runOnMainThread([this, session, callback] { finalizeLoadedProject(*session, callback); });
         };
     }
 
@@ -1173,10 +651,7 @@ namespace uapmd::timeline_detail {
     // wiring, mixer state, extension data, and establishing the loaded
     // document as a clean history root.
     void TimelineProjectSerializer::finalizeLoadedProject(
-        const std::filesystem::path& projectFile,
-        const std::filesystem::path& projectDir,
-        const std::shared_ptr<UapmdProjectData>& project,
-        std::vector<ClipMarker> masterTrackMarkers,
+        sequencer_detail::ProjectLoadSession& session,
         const TimelineFacade::ProjectLoadCallback& callback) {
         host_.setLoadInProgress(false);
 
@@ -1187,15 +662,17 @@ namespace uapmd::timeline_detail {
             materializeProjectGraph(projectTrack, sequencerTrack, engine_.umpBufferSizeInBytes());
         };
 
-        auto& tracks = project->tracks();
-        auto* masterProjectTrack = project->masterTrack();
+        const auto& projectFile = session.projectFile();
+        auto& project = session.project();
+        auto& tracks = project.tracks();
+        auto* masterProjectTrack = project.masterTrack();
         for (size_t i = 0; i < tracks.size() && i < engine_.tracks().size(); ++i)
             applyGraphConnections(tracks[i], engine_.tracks()[i]);
         if (masterProjectTrack)
             applyGraphConnections(masterProjectTrack, engine_.masterTrack());
 
         std::string projectDataError;
-        if (!host_.projectExtensions().loadProjectData(*project, projectDataError)) {
+        if (!host_.projectExtensions().loadProjectData(project, projectDataError)) {
             callback({false, std::move(projectDataError)});
             return;
         }
@@ -1222,13 +699,13 @@ namespace uapmd::timeline_detail {
         host_.emitMasterTrackChanged("master-track-content-changed");
 
         std::string extensionError;
-        if (!host_.projectExtensions().loadExtensionData(projectFile, projectDir, extensionError)) {
+        if (!host_.projectExtensions().loadExtensionData(projectFile, session.projectDirectory(), extensionError)) {
             callback({false, std::move(extensionError)});
             return;
         }
         facade_.commands().history().clear(true);
         host_.notifyTimelineChanged();
-        engine_.setMasterTrackMarkers(std::move(masterTrackMarkers));
+        engine_.setMasterTrackMarkers(masterProjectTrack ? masterProjectTrack->markers() : std::vector<ClipMarker>{});
         callback({true, {}});
     }
 
@@ -1259,83 +736,6 @@ namespace uapmd::timeline_detail {
             });
         };
         (*runNext)();
-    }
-
-    void TimelineProjectSerializer::queueProjectGraphSerialization(
-            PendingProjectSaveContext& operation,
-            SequencerTrack* sequencerTrack,
-            UapmdProjectTrackData& projectTrack,
-            const std::string& scopeLabel) {
-        if (!sequencerTrack)
-            return;
-
-        if (const auto* snapshot = pendingPluginReloadGraph(engine_, *sequencerTrack)) {
-            for (size_t order = 0; order < snapshot->plugins.size(); ++order) {
-                const auto& plugin = snapshot->plugins[order];
-                std::string error;
-                const auto stateFile = sequencer_detail::writePluginStateBlob(
-                    operation.project_dir, operation.plugin_state_dir, scopeLabel, order,
-                    plugin.id, plugin.fragment.state, error);
-                if (!error.empty())
-                    throw std::runtime_error(error);
-                plugin.set_state_file(stateFile);
-            }
-            // Write this snapshot now, before another save can set its sidecar paths.
-            std::string error;
-            if (!saveProjectGraph(&projectTrack, sequencerTrack, operation.project_dir,
-                                  operation.graph_dir, scopeLabel, error))
-                throw std::runtime_error(error);
-            return;
-        }
-
-        // A graph whose provider was unavailable at load time is carried
-        // through as-is. Re-serializing it from the substitute runtime graph
-        // would write it back as something less than it is.
-        if (!sequencerTrack->unresolvedGraphPayload().empty()) {
-            auto graphData = UapmdProjectPluginGraphData::create();
-            graphData->graphType(sequencerTrack->unresolvedGraphType());
-            projectTrack.graph(std::move(graphData));
-            operation.pending_graphs.push_back(PendingProjectGraphSave{
-                .track = &projectTrack,
-                .sequencer_track = sequencerTrack,
-                .scope_label = scopeLabel
-            });
-            return;
-        }
-
-        const auto* graphProvider =
-            facade_.audioGraphProviderRegistry().get(sequencerTrack->graph());
-        if (!graphProvider)
-            return;
-
-        auto graphData = createSerializedProjectGraph(
-            *graphProvider,
-            sequencerTrack->orderedInstanceIds(),
-            sequencerTrack->graph(),
-            [this](int32_t instanceId) {
-                return engine_.getPluginInstance(instanceId);
-            },
-            [&operation, &scopeLabel](int32_t instanceId, size_t pluginOrder, AudioPluginInstanceAPI* instance,
-                                      const std::function<void(const std::string& relativePath)>& setStateFile) {
-                if (setStateFile)
-                    setStateFile({});
-                operation.pending_states.push_back(PendingProjectPluginState{
-                    .instance_id = instanceId,
-                    .plugin_order = pluginOrder,
-                    .instance = instance,
-                    .set_state_file = setStateFile,
-                    .scope_label = scopeLabel
-                });
-            });
-        if (!graphData)
-            return;
-
-        projectTrack.graph(std::move(graphData));
-        operation.pending_graphs.push_back(PendingProjectGraphSave{
-            .track = &projectTrack,
-            .sequencer_track = sequencerTrack,
-            .scope_label = scopeLabel
-        });
     }
 
     bool TimelineProjectSerializer::materializeProjectGraph(
@@ -1377,47 +777,17 @@ namespace uapmd::timeline_detail {
             const std::filesystem::path& graphDir,
             const std::string& scopeLabel,
             std::string& error) {
-                if (!projectTrack || !sequencerTrack)
+        if (!projectTrack || !sequencerTrack)
             return true;
-
-        // Unresolved graph: write the bytes we loaded straight back out, under
-        // the graph type they came with, so that a build which does have the
-        // provider still opens this project intact.
-        if (!sequencerTrack->unresolvedGraphPayload().empty()) {
-            const auto recordedPath = sequencer_detail::writeProjectGraphFile(
-                projectDir, graphDir, scopeLabel, sequencerTrack->unresolvedGraphPayload(), error);
-            if (recordedPath.empty())
-                return false;
-            auto graph = UapmdProjectPluginGraphData::create();
-            graph->graphType(sequencerTrack->unresolvedGraphType());
-            graph->externalFile(recordedPath);
-            projectTrack->graph(std::move(graph));
-            return true;
-        }
-
+        if (!sequencerTrack->unresolvedGraphPayload().empty())
+            return sequencer_detail::writeUnresolvedProjectGraph(
+                *projectTrack, sequencerTrack->unresolvedGraphType(), sequencerTrack->unresolvedGraphPayload(),
+                projectDir, graphDir, scopeLabel, error);
         const auto* snapshot = pendingPluginReloadGraph(engine_, *sequencerTrack);
-        auto* provider = facade_.audioGraphProviderRegistry().get(sequencerTrack->graph());
-        if (!provider) {
-            error = "The track's graph provider is unavailable";
-            return false;
-        }
-
-        std::vector<uint8_t> graphBytes;
-        if (!provider->saveProjectGraph(snapshot ? snapshot->data.get() : projectTrack->graph(), graphBytes)) {
-            error = std::format("Failed to serialize the graph of {}", scopeLabel);
-            return false;
-        }
-
-        const auto recordedPath = sequencer_detail::writeProjectGraphFile(
-            projectDir, graphDir, scopeLabel, graphBytes, error);
-        if (recordedPath.empty())
-            return false;
-
-        auto graph = UapmdProjectPluginGraphData::create();
-        graph->graphType(provider->id());
-        graph->externalFile(recordedPath);
-        projectTrack->graph(std::move(graph));
-        return true;
+        return sequencer_detail::writeProjectTrackGraph(
+            *projectTrack, facade_.audioGraphProviderRegistry().get(sequencerTrack->graph()),
+            snapshot ? snapshot->data.get() : projectTrack->graph(),
+            projectDir, graphDir, scopeLabel, error);
     }
 
 } // namespace uapmd::timeline_detail
