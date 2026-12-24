@@ -248,10 +248,7 @@ public:
         bool success{false};
         std::string error;
     };
-    // Maps an audio source to its path in recovery storage. The caller must
-    // make every returned file durable before publishing the saved project.
-    using ProjectAudioSavePath = std::function<std::filesystem::path(
-        const std::filesystem::path&, std::string& error)>;
+    using ProjectAudioSavePath = uapmd::ProjectAudioSavePath;
     struct ProjectSaveOptions {
         std::vector<int32_t> excludedTrackIndexes;
         // Internal snapshots (for example track-freeze renders) must not look like

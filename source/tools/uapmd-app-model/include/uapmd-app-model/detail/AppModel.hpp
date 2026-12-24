@@ -33,7 +33,6 @@ namespace uapmd_app {
     void registerVirtualMidiDevicesAddin();
     struct PianoRollSession;
     struct PianoRollClipSnapshot;
-    class ClipEnablementSerializationExtension;
 
     class TransportController {
         AppModel* appModel_;
@@ -764,6 +763,5 @@ namespace uapmd_app {
         RenderToFileStatus renderStatus_;
         mutable std::mutex renderJobMutex_;
         std::shared_ptr<RenderJobState> activeRenderJob_;
-        std::unique_ptr<ClipEnablementSerializationExtension> clip_enablement_extension_;
     };
 }

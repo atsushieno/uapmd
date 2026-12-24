@@ -133,86 +133,6 @@ void markLoadedClipsNeedsFileSave(AppModel& appModel) {
 
 } // namespace
 
-class ClipEnablementSerializationExtension final : public ProjectSerializationExtension {
-public:
-    explicit ClipEnablementSerializationExtension(AppModel& appModel) : app_model_(appModel) {}
-
-    std::string_view extensionId() const override { return "clip-enablement"; }
-
-    bool saveProjectExtensionData(ProjectSerializationWriteContext& context, std::string& error) override {
-        std::string manifest{"uapmd-clip-enablement-v1\n"};
-        const auto appendTrack = [&manifest](const TimelineTrack* track) {
-            if (!track)
-                return;
-            const auto clips = track->clipManager().getAllClips();
-            bool wroteTrack = false;
-            for (const auto& clip : clips) {
-                if (clip.enabled)
-                    continue;
-                if (!wroteTrack) {
-                    manifest += "track " + track->referenceId() + "\n";
-                    wroteTrack = true;
-                }
-                manifest += "clip " + clip.referenceId + " disabled\n";
-            }
-        };
-        for (const auto* track : app_model_.getTimelineTracks())
-            appendTrack(track);
-        appendTrack(app_model_.getMasterTimelineTrack());
-        return context.writeExtensionFile(extensionId(), "clip-enablement.txt",
-            std::vector<uint8_t>(manifest.begin(), manifest.end()), error);
-    }
-
-    bool loadProjectExtensionData(ProjectSerializationReadContext& context, std::string& error) override {
-        std::string readError;
-        const auto bytes = context.readExtensionFile(extensionId(), "clip-enablement.txt", readError);
-        if (!bytes)
-            return true; // Projects created before clip enablement have every clip enabled.
-        std::istringstream input(std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
-        std::string line;
-        if (!std::getline(input, line) || line != "uapmd-clip-enablement-v1") {
-            error = "Unsupported clip enablement manifest version.";
-            return false;
-        }
-        TimelineTrack* currentTrack = nullptr;
-        // Tracked alongside the track pointer because clip mutation is
-        // addressed by track index through the timeline facade.
-        int32_t currentTrackIndex = -1;
-        while (std::getline(input, line)) {
-            if (line.rfind("track ", 0) == 0) {
-                const auto id = line.substr(6);
-                currentTrack = nullptr;
-                currentTrackIndex = -1;
-                const auto tracks = app_model_.getTimelineTracks();
-                for (size_t i = 0; i < tracks.size(); ++i)
-                    if (tracks[i] && tracks[i]->referenceId() == id) {
-                        currentTrack = tracks[i];
-                        currentTrackIndex = static_cast<int32_t>(i);
-                    }
-                if (auto* master = app_model_.getMasterTimelineTrack(); master && master->referenceId() == id) {
-                    currentTrack = master;
-                    currentTrackIndex = kMasterTrackIndex;
-                }
-            } else if (currentTrack && line.rfind("clip ", 0) == 0) {
-                const auto separator = line.rfind(" disabled");
-                if (separator == std::string::npos)
-                    continue;
-                const auto clipReference = line.substr(5, separator - 5);
-                for (const auto& clip : currentTrack->clipManager().getAllClips())
-                    if (clip.referenceId == clipReference)
-                        app_model_.sequencer().engine()->commands()
-                            .setClipEnabled(
-                                currentTrackIndex, clip.clipId, false,
-                                ProjectMutationOrigin::Load);
-            }
-        }
-        return true;
-    }
-
-private:
-    AppModel& app_model_;
-};
-
 struct ScopedTempDir {
     explicit ScopedTempDir(std::filesystem::path dir)
         : path(std::move(dir)) {}
@@ -412,8 +332,6 @@ uapmd_app::AppModel::AppModel(size_t audioBufferSizeInFrames, size_t umpBufferSi
     // search paths when it enumerates, so applying them later would need a rescan.
     pluginScanTool_->loadSearchPathSettings();
 
-    clip_enablement_extension_ = std::make_unique<ClipEnablementSerializationExtension>(*this);
-    sequencer_.engine()->timeline().addProjectSerializationExtension(*clip_enablement_extension_);
     sequencer_.engine()->functionBlockManager()->setMidiIOManager(this);
     plugin_state_change_dispatch_->app_model = this;
     auto dispatch = plugin_state_change_dispatch_;
@@ -463,8 +381,6 @@ uapmd_app::AppModel::~AppModel() {
     stopPluginScanning();
     shutdownAudioEngine();
 
-    if (clip_enablement_extension_)
-        sequencer_.engine()->timeline().removeProjectSerializationExtension(*clip_enablement_extension_);
     {
         std::lock_guard lock(plugin_state_change_dispatch_->mutex);
         plugin_state_change_dispatch_->app_model = nullptr;

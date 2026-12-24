@@ -87,7 +87,7 @@ namespace uapmd {
             fragment->clips.push_back(std::move(*clipFragment));
         }
 
-        for (auto* extension : projectSerializationExtensionsSnapshot()) {
+        for (auto* extension : project_extensions_.snapshot()) {
             std::vector<uint8_t> state;
             std::string extensionError;
             if (!extension->captureTrackFragmentState(fragment->referenceId, state, extensionError)) {
@@ -218,7 +218,7 @@ namespace uapmd {
                         error = "The created timeline track is unavailable";
                     } else {
                         timelineTrack->properties(source->properties);
-                        for (auto* extension : projectSerializationExtensionsSnapshot()) {
+                        for (auto* extension : project_extensions_.snapshot()) {
                             const auto it = source->extensionState.find(std::string(extension->extensionId()));
                             static const std::vector<uint8_t> kNoState{};
                             const auto& extensionState = it == source->extensionState.end()
@@ -582,7 +582,7 @@ namespace uapmd {
 
         // Collect state owned outside the document, such as a plug-in's
         // opaque per-clip state, so the fragment is self-contained.
-        for (auto* extension : projectSerializationExtensionsSnapshot()) {
+        for (auto* extension : project_extensions_.snapshot()) {
             std::vector<uint8_t> state;
             std::string extensionError;
             if (!extension->captureClipFragmentState(clip->referenceId, state, extensionError)) {
@@ -700,7 +700,7 @@ namespace uapmd {
             if (fragment.midiContent)
                 if (auto content = midiContent(attachedClip->referenceId))
                     content->restore(*fragment.midiContent, idPolicy == ProjectObjectIdPolicy::Mint);
-            for (auto* extension : projectSerializationExtensionsSnapshot()) {
+            for (auto* extension : project_extensions_.snapshot()) {
                 const auto it = fragment.extensionState.find(std::string(extension->extensionId()));
                 static const std::vector<uint8_t> kNoState{};
                 const auto& state = it == fragment.extensionState.end() ? kNoState : it->second;

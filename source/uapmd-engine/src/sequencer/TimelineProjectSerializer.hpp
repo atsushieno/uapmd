@@ -44,7 +44,7 @@ namespace uapmd::timeline_detail {
 
         // Extensions are registered on the timeline rather than here because
         // clip and track fragments contribute through them too.
-        virtual std::vector<ProjectSerializationExtension*> serializationExtensions() const = 0;
+        virtual sequencer_detail::ProjectExtensionStore& projectExtensions() = 0;
 
         virtual void emitProjectDocumentEvent(ProjectDocumentEvent event) = 0;
         virtual void emitMasterTrackChanged(std::string type) = 0;
@@ -97,9 +97,6 @@ namespace uapmd::timeline_detail {
         SequencerEngine& engine_;
         TimelineFacade& facade_;
         TimelineProjectSerializerHost& host_;
-        // Preserve opaque addin data when its provider is not installed.
-        std::map<std::string, std::string> preserved_settings_;
-        std::filesystem::path preserved_extensions_root_;
         std::atomic<unsigned> active_saves_{0};
 
     public:
@@ -135,17 +132,6 @@ namespace uapmd::timeline_detail {
             const std::filesystem::path& projectDir,
             const std::filesystem::path& graphDir,
             const std::string& scopeLabel,
-            std::string& error);
-
-        bool saveProjectDataExtensions(UapmdProjectData& project, std::string& error);
-        bool loadProjectDataExtensions(UapmdProjectData& project, std::string& error);
-        bool saveProjectExtensionData(
-            const std::filesystem::path& projectFile,
-            const std::filesystem::path& projectDir,
-            std::string& error);
-        bool loadProjectExtensionData(
-            const std::filesystem::path& projectFile,
-            const std::filesystem::path& projectDir,
             std::string& error);
 
     private:

@@ -1,11 +1,14 @@
-#include "ProjectSerialization.hpp"
+#include "uapmd-data/uapmd-data.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <fstream>
 #include <limits>
+#include <map>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_set>
 #include <utility>
@@ -53,6 +56,25 @@ namespace uapmd::sequencer_detail {
             if (result.empty())
                 return "extension";
             return result;
+        }
+
+        std::string urlEscapeFilenameComponent(std::string_view value) {
+            static constexpr char kHex[] = "0123456789ABCDEF";
+            std::string escaped;
+            escaped.reserve(value.size() * 3);
+            for (unsigned char ch : value) {
+                if ((ch >= 'A' && ch <= 'Z') ||
+                    (ch >= 'a' && ch <= 'z') ||
+                    (ch >= '0' && ch <= '9') ||
+                    ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+                    escaped.push_back(static_cast<char>(ch));
+                    continue;
+                }
+                escaped.push_back('%');
+                escaped.push_back(kHex[(ch >> 4) & 0xF]);
+                escaped.push_back(kHex[ch & 0xF]);
+            }
+            return escaped;
         }
 
         uint32_t bpmToTenNanoseconds(double bpm) {
@@ -267,6 +289,16 @@ namespace uapmd::sequencer_detail {
         return rel;
     }
 
+    std::filesystem::path makeAbsolutePath(
+        const std::filesystem::path& baseDir,
+        const std::filesystem::path& target) {
+        if (target.empty())
+            return target;
+        if (target.is_absolute() || baseDir.empty())
+            return std::filesystem::absolute(target);
+        return std::filesystem::absolute(baseDir / target);
+    }
+
     std::vector<ClipData> sortedTrackClips(TimelineTrack& timelineTrack) {
         auto clips = timelineTrack.clipManager().getAllClips();
         std::sort(clips.begin(), clips.end(), [](const ClipData& a, const ClipData& b) {
@@ -317,6 +349,36 @@ namespace uapmd::sequencer_detail {
         return recordedPath.generic_string();
     }
 
+    std::filesystem::path writeProjectGraphFile(
+        const std::filesystem::path& projectDir,
+        const std::filesystem::path& graphDir,
+        const std::string& scopeLabel,
+        const std::vector<uint8_t>& graphBytes,
+        std::string& error) {
+        const auto path = graphDir / std::format("{}.graph.json", urlEscapeFilenameComponent(scopeLabel));
+        std::error_code createDirEc;
+        std::filesystem::create_directories(path.parent_path(), createDirEc);
+        if (createDirEc) {
+            error = std::format(
+                "Failed to create directory for {}: {}",
+                path.string(),
+                createDirEc.message());
+            return {};
+        }
+
+        std::ofstream out(path, std::ios::binary);
+        if (!out) {
+            error = std::format("Failed to open {} for writing", path.string());
+            return {};
+        }
+        out.write(reinterpret_cast<const char*>(graphBytes.data()), static_cast<std::streamsize>(graphBytes.size()));
+        if (!out) {
+            error = std::format("Failed to write {}", path.string());
+            return {};
+        }
+        return makeRelativePath(projectDir, path);
+    }
+
     bool serializeProjectClip(
         TimelineTrack& timelineTrack,
         const ClipData& clip,
@@ -329,7 +391,7 @@ namespace uapmd::sequencer_detail {
         const std::string& clipContextLabel,
         bool includeTimelineMeta,
         size_t& midiExportCounter,
-        const TimelineFacade::ProjectAudioSavePath& recoveryAudioPath,
+        const ProjectAudioSavePath& recoveryAudioPath,
         std::string& error) {
         auto projectClip = UapmdProjectClipData::create();
         projectClip->referenceId(clip.referenceId);
@@ -617,6 +679,289 @@ namespace uapmd::sequencer_detail {
             return std::nullopt;
         }
         return std::vector<uint8_t>(bytes.begin(), bytes.end());
+    }
+
+    bool TrackPropertiesSerialization::saveProjectData(UapmdProjectData& project, std::string&) {
+        saved_tracks_.clear();
+        for (const auto* track : project.tracks())
+            saved_tracks_.insert(track->referenceId());
+        if (const auto* master = project.masterTrack())
+            saved_tracks_.insert(master->referenceId());
+        return true;
+    }
+
+    bool TrackPropertiesSerialization::saveProjectExtensionData(
+        ProjectSerializationWriteContext& context, std::string& error) {
+        auto root = choc::value::createObject("TrackMetadata");
+        root.addMember("version", 1);
+        auto entries = choc::value::createObject("Tracks");
+        for (const auto* track : tracks_()) {
+            if (!track || !saved_tracks_.contains(track->referenceId()))
+                continue;
+            const auto& properties = track->properties();
+            auto entry = choc::value::createObject("TrackProperties");
+            if (properties.color)
+                entry.addMember("color", std::format("#{:06X}", *properties.color));
+            entry.addMember("path", properties.path);
+            entry.addMember("order", properties.order);
+            entries.addMember(track->referenceId(), entry);
+        }
+        root.addMember("tracks", entries);
+        const auto json = choc::json::toString(root, true);
+        return context.writeExtensionFile(extensionId(), "tracks.json",
+            std::vector<uint8_t>(json.begin(), json.end()), error);
+    }
+
+    bool TrackPropertiesSerialization::loadProjectExtensionData(
+        ProjectSerializationReadContext& context, std::string& error) {
+        // Absence is normal for older projects. Other read failures are reported.
+        std::error_code ec;
+        const auto file = context.projectDirectory() / "extensions" / "track-properties" / "tracks.json";
+        const bool exists = std::filesystem::exists(file, ec);
+        if (ec) {
+            error = ec.message();
+            return false;
+        }
+        if (!exists)
+            return true;
+        const auto bytes = context.readExtensionFile(extensionId(), "tracks.json", error);
+        if (!bytes)
+            return false;
+
+        try {
+            const auto root = choc::json::parse(std::string(bytes->begin(), bytes->end()));
+            if (!root.isObject() || !root.hasObjectMember("version")
+                || !root["version"].isInt() || root["version"].getInt64() != 1
+                || !root.hasObjectMember("tracks") || !root["tracks"].isObject()) {
+                error = "Unsupported track metadata format.";
+                return false;
+            }
+            const auto entries = root["tracks"];
+            std::map<TimelineTrack*, TrackProperties> parsed;
+            for (auto* track : tracks_()) {
+                if (!track || !entries.hasObjectMember(track->referenceId()))
+                    continue;
+                const auto entry = entries[track->referenceId()];
+                auto properties = track->properties();
+                if (!entry.isObject())
+                    throw std::runtime_error("Expected a track properties object.");
+                if (entry.hasObjectMember("path")) {
+                    if (!entry["path"].isString())
+                        throw std::runtime_error("Track path must be a string.");
+                    properties.path = entry["path"].getString();
+                }
+                if (entry.hasObjectMember("order")) {
+                    if (!entry["order"].isInt() && !entry["order"].isFloat())
+                        throw std::runtime_error("Track order must be a finite number.");
+                    properties.order = entry["order"].get<double>();
+                }
+                if (entry.hasObjectMember("color")) {
+                    if (!entry["color"].isString())
+                        throw std::runtime_error("Track color must be #RRGGBB.");
+                    const std::string color(entry["color"].getString());
+                    uint32_t rgb{};
+                    const auto result = color.size() == 7 && color[0] == '#'
+                        ? std::from_chars(color.data() + 1, color.data() + color.size(), rgb, 16)
+                        : std::from_chars_result{color.data(), std::errc::invalid_argument};
+                    if (result.ec != std::errc{} || result.ptr != color.data() + color.size())
+                        throw std::runtime_error("Track color must be #RRGGBB.");
+                    properties.color = rgb;
+                }
+                if (!properties.valid())
+                    throw std::runtime_error("Invalid track properties.");
+                parsed.emplace(track, std::move(properties));
+            }
+            for (const auto& [track, properties] : parsed)
+                track->properties(properties);
+            return true;
+        } catch (const std::exception& exception) {
+            error = exception.what();
+            return false;
+        }
+    }
+
+    bool ClipEnablementSerialization::saveProjectExtensionData(
+        ProjectSerializationWriteContext& context, std::string& error) {
+        std::string manifest{"uapmd-clip-enablement-v1\n"};
+        for (const auto* track : tracks_()) {
+            if (!track)
+                continue;
+            bool wroteTrack = false;
+            for (const auto& clip : track->clipManager().getAllClips()) {
+                if (clip.enabled)
+                    continue;
+                if (!wroteTrack) {
+                    manifest += "track " + track->referenceId() + "\n";
+                    wroteTrack = true;
+                }
+                manifest += "clip " + clip.referenceId + " disabled\n";
+            }
+        }
+        return context.writeExtensionFile(extensionId(), "clip-enablement.txt",
+            std::vector<uint8_t>(manifest.begin(), manifest.end()), error);
+    }
+
+    bool ClipEnablementSerialization::loadProjectExtensionData(
+        ProjectSerializationReadContext& context, std::string& error) {
+        std::string readError;
+        const auto bytes = context.readExtensionFile(extensionId(), "clip-enablement.txt", readError);
+        if (!bytes)
+            return true; // Projects created before clip enablement have every clip enabled.
+        std::istringstream input(std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+        std::string line;
+        if (!std::getline(input, line) || line != "uapmd-clip-enablement-v1") {
+            error = "Unsupported clip enablement manifest version.";
+            return false;
+        }
+        const auto tracks = tracks_();
+        TimelineTrack* currentTrack = nullptr;
+        while (std::getline(input, line)) {
+            if (line.starts_with("track ")) {
+                const auto id = line.substr(6);
+                currentTrack = nullptr;
+                for (auto* track : tracks)
+                    if (track && track->referenceId() == id)
+                        currentTrack = track;
+            } else if (currentTrack && line.starts_with("clip ")) {
+                const auto separator = line.rfind(" disabled");
+                if (separator == std::string::npos)
+                    continue;
+                const auto clipReference = line.substr(5, separator - 5);
+                // Not a command: those are refused when a load completes off the model thread.
+                for (const auto& clip : currentTrack->clipManager().getAllClips())
+                    if (clip.referenceId == clipReference && clip.enabled
+                        && currentTrack->clipManager().setClipEnabled(clip.clipId, false) && clip_changed_)
+                        clip_changed_(*currentTrack, clip.clipId);
+            }
+        }
+        return true;
+    }
+
+    void ProjectExtensionStore::add(ProjectSerializationExtension& extension) {
+        std::lock_guard lock(mutex_);
+        if (std::find(extensions_.begin(), extensions_.end(), &extension) == extensions_.end())
+            extensions_.push_back(&extension);
+    }
+
+    void ProjectExtensionStore::remove(ProjectSerializationExtension& extension) {
+        std::lock_guard lock(mutex_);
+        std::erase(extensions_, &extension);
+    }
+
+    std::vector<ProjectSerializationExtension*> ProjectExtensionStore::snapshot() const {
+        std::lock_guard lock(mutex_);
+        return extensions_;
+    }
+
+    void ProjectExtensionStore::clearPreserved() {
+        preserved_settings_.clear();
+        preserved_root_.clear();
+    }
+
+    bool ProjectExtensionStore::saveProjectData(UapmdProjectData& project, std::string& error) {
+        for (auto* extension : snapshot()) {
+            std::string extensionError;
+            if (!extension->saveProjectData(project, extensionError)) {
+                error = std::format("Failed to save project data for extension {}: {}",
+                                    extension->extensionId(), extensionError);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool ProjectExtensionStore::loadProjectData(UapmdProjectData& project, std::string& error) {
+        preserved_settings_ = project.settings();
+        for (auto* extension : snapshot()) {
+            std::string extensionError;
+            if (!extension->loadProjectData(project, extensionError)) {
+                error = std::format("Failed to load project data for extension {}: {}",
+                                    extension->extensionId(), extensionError);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool ProjectExtensionStore::copyPreservedFiles(
+        const std::filesystem::path& projectDir, std::string& error) const {
+        // Save As and archive saves write into a fresh staging directory. Copy
+        // opaque resources for unavailable providers. Active providers write
+        // their current files themselves. Never follow links out of the tree.
+        try {
+            const auto destination = projectDir / "extensions";
+            std::unordered_set<std::string> active;
+            active.emplace(kOutputPannerExtensionId);
+            for (auto* extension : snapshot())
+                active.insert(extensionDataRoot({}, extension->extensionId()).filename().string());
+            if (preserved_root_.empty() ||
+                std::filesystem::weakly_canonical(preserved_root_) ==
+                    std::filesystem::weakly_canonical(destination))
+                return true;
+
+            std::vector<std::filesystem::path> files;
+            for (const auto& entry : std::filesystem::recursive_directory_iterator(preserved_root_)) {
+                if (entry.is_symlink() || !entry.is_regular_file())
+                    continue;
+                const auto relative = entry.path().lexically_relative(preserved_root_);
+                if (!active.contains(relative.begin()->string()))
+                    files.push_back(relative);
+            }
+            // Enumerate before writing, even if Save As points inside the
+            // previous resource directory.
+            for (const auto& relative : files) {
+                const auto target = destination / relative;
+                std::filesystem::create_directories(target.parent_path());
+                std::filesystem::copy_file(preserved_root_ / relative, target,
+                    std::filesystem::copy_options::overwrite_existing);
+            }
+            return true;
+        } catch (const std::exception& exception) {
+            error = "Could not preserve project extension resources: " + std::string(exception.what());
+            return false;
+        }
+    }
+
+    bool ProjectExtensionStore::saveExtensionData(
+        const std::filesystem::path& projectFile,
+        const std::filesystem::path& projectDir,
+        std::string& error) {
+        if (!copyPreservedFiles(projectDir, error))
+            return false;
+
+        FilesystemProjectSerializationWriteContext context(projectFile, projectDir);
+        for (auto* extension : snapshot()) {
+            std::string extensionError;
+            if (!extension->saveProjectExtensionData(context, extensionError)) {
+                error = std::format("Failed to save project extension {}: {}",
+                                    extension->extensionId(),
+                                    extensionError);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool ProjectExtensionStore::loadExtensionData(
+        const std::filesystem::path& projectFile,
+        const std::filesystem::path& projectDir,
+        std::string& error) {
+        std::error_code filesystemError;
+        const auto root = projectDir / "extensions";
+        if (std::filesystem::is_directory(root, filesystemError))
+            preserved_root_ = root;
+
+        FilesystemProjectSerializationReadContext context(projectFile, projectDir);
+        for (auto* extension : snapshot()) {
+            std::string extensionError;
+            if (!extension->loadProjectExtensionData(context, extensionError)) {
+                error = std::format("Failed to load project extension {}: {}",
+                                    extension->extensionId(),
+                                    extensionError);
+                return false;
+            }
+        }
+        return true;
     }
 
 } // namespace uapmd::sequencer_detail

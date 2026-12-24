@@ -5,7 +5,6 @@
 #include <fstream>
 #include <iostream>
 
-#include "ProjectSerialization.hpp"
 #include "PluginReloadGraph.hpp"
 #include "uapmd-plugin-hosting/uapmd-plugin-hosting.hpp"
 
@@ -15,63 +14,6 @@
 using namespace uapmd_plugin_hosting;
 
 namespace uapmd::timeline_detail {
-
-    bool writeBinaryFile(
-        const std::filesystem::path& path,
-        const std::vector<uint8_t>& bytes,
-        std::string& error);
-
-    namespace {
-    std::filesystem::path makeRelativePath(
-            const std::filesystem::path& baseDir,
-            const std::filesystem::path& target)
-        {
-            if (baseDir.empty() || target.empty())
-                return target;
-    
-            std::error_code ec;
-            auto rel = std::filesystem::relative(target, baseDir, ec);
-            if (ec)
-                return target;
-    
-            for (const auto& part : rel) {
-                if (part == "..")
-                    return target;
-            }
-            return rel;
-        }
-
-    std::filesystem::path makeAbsolutePath(
-            const std::filesystem::path& baseDir,
-            const std::filesystem::path& target)
-        {
-            if (target.empty())
-                return target;
-            if (target.is_absolute() || baseDir.empty())
-                return std::filesystem::absolute(target);
-            return std::filesystem::absolute(baseDir / target);
-        }
-
-    std::string urlEscapeFilenameComponent(std::string_view value) {
-            static constexpr char kHex[] = "0123456789ABCDEF";
-            std::string escaped;
-            escaped.reserve(value.size() * 3);
-            for (unsigned char ch : value) {
-                if ((ch >= 'A' && ch <= 'Z') ||
-                    (ch >= 'a' && ch <= 'z') ||
-                    (ch >= '0' && ch <= '9') ||
-                    ch == '-' || ch == '_' || ch == '.' || ch == '~') {
-                    escaped.push_back(static_cast<char>(ch));
-                    continue;
-                }
-                escaped.push_back('%');
-                escaped.push_back(kHex[(ch >> 4) & 0xF]);
-                escaped.push_back(kHex[ch & 0xF]);
-            }
-            return escaped;
-        }
-    }
-
 
     // The clips written so far during one save, keyed by reference id, so that
     // a clip anchored to another can be linked once both exist in the document.
@@ -162,7 +104,7 @@ namespace uapmd::timeline_detail {
             operation.plugin_state_dir = operation.project_dir / "plugin_states";
             operation.graph_dir = operation.project_dir / "graphs";
             operation.project = UapmdProjectData::create();
-            operation.project->settings() = preserved_settings_;
+            operation.project->settings() = host_.projectExtensions().preservedSettings();
 
             ProjectSaveBuild build;
             build.clipDir = operation.project_dir / "clips";
@@ -445,7 +387,7 @@ namespace uapmd::timeline_detail {
         }
 
         std::string projectDataError;
-        if (!saveProjectDataExtensions(*operation->project, projectDataError)) {
+        if (!host_.projectExtensions().saveProjectData(*operation->project, projectDataError)) {
             complete({false, std::move(projectDataError)});
             return;
         }
@@ -460,7 +402,7 @@ namespace uapmd::timeline_detail {
             complete({false, "Failed to save output panners: " + extensionError});
             return;
         }
-        if (!saveProjectExtensionData(
+        if (!host_.projectExtensions().saveExtensionData(
                 operation->project_file, operation->project_dir, extensionError)) {
             complete({false, std::move(extensionError)});
             return;
@@ -648,8 +590,7 @@ namespace uapmd::timeline_detail {
     // one establishes a clean history root at the end.
     void TimelineProjectSerializer::resetDocument(const std::filesystem::path& projectFile) {
         discardPluginReloadGraphs(engine_);
-        preserved_settings_.clear();
-        preserved_extensions_root_.clear();
+        host_.projectExtensions().clearPreserved();
         facade_.commands().history().clear(false);
 
         ProjectDocumentEvent closingEvent(
@@ -718,7 +659,7 @@ namespace uapmd::timeline_detail {
             // have to go on.
             provider = facade_.audioGraphProviderRegistry().get(graphData->graphType());
         else {
-            auto resolvedGraphFile = makeAbsolutePath(run.dir, externalGraphFile);
+            auto resolvedGraphFile = sequencer_detail::makeAbsolutePath(run.dir, externalGraphFile);
             std::vector<uint8_t> graphBytes;
             std::ifstream graphInput(resolvedGraphFile, std::ios::binary);
             if (graphInput)
@@ -820,7 +761,7 @@ namespace uapmd::timeline_detail {
 
             std::filesystem::path resolvedState;
             if (!stateFile.empty())
-                resolvedState = makeAbsolutePath(run.dir, stateFile);
+                resolvedState = sequencer_detail::makeAbsolutePath(run.dir, stateFile);
 
             const std::string pluginLabel = pluginName.empty() ? pluginId : pluginName;
 
@@ -966,7 +907,7 @@ namespace uapmd::timeline_detail {
         const auto clipType = clip.clipType();
         std::filesystem::path resolvedPath = clip.file();
         if (!resolvedPath.empty())
-            resolvedPath = makeAbsolutePath(run.dir, resolvedPath);
+            resolvedPath = sequencer_detail::makeAbsolutePath(run.dir, resolvedPath);
 
         auto* timelineTrack = facade_.tracks()[static_cast<size_t>(trackIndex)];
 
@@ -1103,7 +1044,7 @@ namespace uapmd::timeline_detail {
             if (!clip || clip->clipType() != "midi")
                 continue;
             host_.stageClipReferenceId(clip->referenceId());
-            auto resolvedPath = makeAbsolutePath(run.dir, clip->file());
+            auto resolvedPath = sequencer_detail::makeAbsolutePath(run.dir, clip->file());
             if (resolvedPath.empty())
                 continue;
             auto clipInfo = MidiClipReader::readAnyFormat(resolvedPath);
@@ -1254,7 +1195,7 @@ namespace uapmd::timeline_detail {
             applyGraphConnections(masterProjectTrack, engine_.masterTrack());
 
         std::string projectDataError;
-        if (!loadProjectDataExtensions(*project, projectDataError)) {
+        if (!host_.projectExtensions().loadProjectData(*project, projectDataError)) {
             callback({false, std::move(projectDataError)});
             return;
         }
@@ -1281,7 +1222,7 @@ namespace uapmd::timeline_detail {
         host_.emitMasterTrackChanged("master-track-content-changed");
 
         std::string extensionError;
-        if (!loadProjectExtensionData(projectFile, projectDir, extensionError)) {
+        if (!host_.projectExtensions().loadExtensionData(projectFile, projectDir, extensionError)) {
             callback({false, std::move(extensionError)});
             return;
         }
@@ -1439,19 +1380,13 @@ namespace uapmd::timeline_detail {
                 if (!projectTrack || !sequencerTrack)
             return true;
 
-        auto graphFilename = std::format(
-            "{}.graph.json",
-            urlEscapeFilenameComponent(scopeLabel));
-        auto graphPath = graphDir / graphFilename;
-        auto recordedPath = graphPath;
-        if (!projectDir.empty())
-            recordedPath = makeRelativePath(projectDir, graphPath);
-
         // Unresolved graph: write the bytes we loaded straight back out, under
         // the graph type they came with, so that a build which does have the
         // provider still opens this project intact.
         if (!sequencerTrack->unresolvedGraphPayload().empty()) {
-            if (!writeBinaryFile(graphPath, sequencerTrack->unresolvedGraphPayload(), error))
+            const auto recordedPath = sequencer_detail::writeProjectGraphFile(
+                projectDir, graphDir, scopeLabel, sequencerTrack->unresolvedGraphPayload(), error);
+            if (recordedPath.empty())
                 return false;
             auto graph = UapmdProjectPluginGraphData::create();
             graph->graphType(sequencerTrack->unresolvedGraphType());
@@ -1469,11 +1404,13 @@ namespace uapmd::timeline_detail {
 
         std::vector<uint8_t> graphBytes;
         if (!provider->saveProjectGraph(snapshot ? snapshot->data.get() : projectTrack->graph(), graphBytes)) {
-            error = std::format("Failed to serialize graph {}", graphPath.string());
+            error = std::format("Failed to serialize the graph of {}", scopeLabel);
             return false;
         }
 
-        if (!writeBinaryFile(graphPath, graphBytes, error))
+        const auto recordedPath = sequencer_detail::writeProjectGraphFile(
+            projectDir, graphDir, scopeLabel, graphBytes, error);
+        if (recordedPath.empty())
             return false;
 
         auto graph = UapmdProjectPluginGraphData::create();
@@ -1482,152 +1419,5 @@ namespace uapmd::timeline_detail {
         projectTrack->graph(std::move(graph));
         return true;
     }
-
-    bool TimelineProjectSerializer::saveProjectDataExtensions(
-            UapmdProjectData& project,
-            std::string& error) {
-                std::vector<ProjectSerializationExtension*> extensions;
-        extensions = host_.serializationExtensions();
-        for (auto* extension : extensions) {
-            if (!extension)
-                continue;
-            std::string extensionError;
-            if (!extension->saveProjectData(project, extensionError)) {
-                error = std::format("Failed to save project data for extension {}: {}",
-                                    extension->extensionId(), extensionError);
-                return false;
-            }
-        }
-        return true;
-    }
-
-    bool TimelineProjectSerializer::loadProjectDataExtensions(
-            UapmdProjectData& project,
-            std::string& error) {
-        preserved_settings_ = project.settings();
-                std::vector<ProjectSerializationExtension*> extensions;
-        extensions = host_.serializationExtensions();
-        for (auto* extension : extensions) {
-            if (!extension)
-                continue;
-            std::string extensionError;
-            if (!extension->loadProjectData(project, extensionError)) {
-                error = std::format("Failed to load project data for extension {}: {}",
-                                    extension->extensionId(), extensionError);
-                return false;
-            }
-        }
-        return true;
-    }
-
-    bool TimelineProjectSerializer::saveProjectExtensionData(
-            const std::filesystem::path& projectFile,
-            const std::filesystem::path& projectDir,
-            std::string& error) {
-        // Save As and archive saves write into a fresh staging directory. Copy
-        // opaque resources for unavailable providers. Active providers write
-        // their current files themselves. Never follow links out of the tree.
-        try {
-            const auto destination = projectDir / "extensions";
-            std::unordered_set<std::string> active;
-            active.emplace(sequencer_detail::kOutputPannerExtensionId);
-            for (auto* extension : host_.serializationExtensions())
-                if (extension)
-                    active.insert(sequencer_detail::extensionDataRoot({}, extension->extensionId()).filename().string());
-            if (!preserved_extensions_root_.empty() &&
-                std::filesystem::weakly_canonical(preserved_extensions_root_) !=
-                    std::filesystem::weakly_canonical(destination)) {
-                std::vector<std::filesystem::path> files;
-                for (const auto& entry : std::filesystem::recursive_directory_iterator(preserved_extensions_root_)) {
-                    if (entry.is_symlink() || !entry.is_regular_file())
-                        continue;
-                    const auto relative = entry.path().lexically_relative(preserved_extensions_root_);
-                    if (!active.contains(relative.begin()->string()))
-                        files.push_back(relative);
-                }
-                // Enumerate before writing, even if Save As points inside the
-                // previous resource directory.
-                for (const auto& relative : files) {
-                    const auto target = destination / relative;
-                    std::filesystem::create_directories(target.parent_path());
-                    std::filesystem::copy_file(preserved_extensions_root_ / relative, target,
-                        std::filesystem::copy_options::overwrite_existing);
-                }
-            }
-        } catch (const std::exception& exception) {
-            error = "Could not preserve project extension resources: " + std::string(exception.what());
-            return false;
-        }
-                std::vector<ProjectSerializationExtension*> extensions;
-        extensions = host_.serializationExtensions();
-
-        sequencer_detail::FilesystemProjectSerializationWriteContext context(projectFile, projectDir);
-        for (auto* extension : extensions) {
-            if (!extension)
-                continue;
-            std::string extensionError;
-            if (!extension->saveProjectExtensionData(context, extensionError)) {
-                error = std::format("Failed to save project extension {}: {}",
-                                    extension->extensionId(),
-                                    extensionError);
-                return false;
-            }
-        }
-        return true;
-    }
-
-    bool TimelineProjectSerializer::loadProjectExtensionData(
-            const std::filesystem::path& projectFile,
-            const std::filesystem::path& projectDir,
-            std::string& error) {
-        std::error_code filesystem_error;
-        const auto root = projectDir / "extensions";
-        if (std::filesystem::is_directory(root, filesystem_error))
-            preserved_extensions_root_ = root;
-                std::vector<ProjectSerializationExtension*> extensions;
-        extensions = host_.serializationExtensions();
-
-        sequencer_detail::FilesystemProjectSerializationReadContext context(projectFile, projectDir);
-        for (auto* extension : extensions) {
-            if (!extension)
-                continue;
-            std::string extensionError;
-            if (!extension->loadProjectExtensionData(context, extensionError)) {
-                error = std::format("Failed to load project extension {}: {}",
-                                    extension->extensionId(),
-                                    extensionError);
-                return false;
-            }
-        }
-        return true;
-    }
-
-    bool writeBinaryFile(
-            const std::filesystem::path& path,
-            const std::vector<uint8_t>& bytes,
-            std::string& error) {
-                std::error_code createDirEc;
-        std::filesystem::create_directories(path.parent_path(), createDirEc);
-        if (createDirEc) {
-            error = std::format(
-                "Failed to create directory for {}: {}",
-                path.string(),
-                createDirEc.message());
-            return false;
-        }
-
-        std::ofstream out(path, std::ios::binary);
-        if (!out) {
-            error = std::format("Failed to open {} for writing", path.string());
-            return false;
-        }
-        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!out) {
-            error = std::format("Failed to write {}", path.string());
-            return false;
-        }
-        return true;
-    }
-
 
 } // namespace uapmd::timeline_detail

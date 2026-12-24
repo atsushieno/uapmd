@@ -22,13 +22,11 @@
 #include <unordered_set>
 
 #include <remidy/detail/event-loop.hpp>
-#include "ProjectSerialization.hpp"
 #include "TimelineHistoryValues.hpp"
 #include "TimelineProjectStaging.hpp"
 #include "TimelineProjectSerializer.hpp"
 #include "TimelineProperties.hpp"
 #include "ProjectCommandsImpl.hpp"
-#include "TrackPropertiesSerialization.hpp"
 #include "remidy/remidy.hpp"
 #include "uapmd-data/uapmd-data.hpp"
 #include "uapmd-plugin-hosting/uapmd-plugin-hosting.hpp"
@@ -155,9 +153,14 @@ namespace uapmd {
         timeline_detail::TimelineProjectSerializer serializer_{engine_, *this, *this};
         ProjectCommandsImpl commands_{engine_, *this, command_manager_};
         std::shared_ptr<AudioSourceRepository> audio_source_repository_{std::make_shared<FileAudioSourceRepository>()};
-        mutable std::mutex project_serialization_extensions_mutex_{};
-        std::vector<ProjectSerializationExtension*> project_serialization_extensions_{};
-        TrackPropertiesSerialization track_properties_serialization_{*this};
+        sequencer_detail::ProjectExtensionStore project_extensions_{};
+        sequencer_detail::TrackPropertiesSerialization track_properties_serialization_{
+            [this] { return tracksWithMaster(); }};
+        sequencer_detail::ClipEnablementSerialization clip_enablement_serialization_{
+            [this] { return tracksWithMaster(); },
+            [this](TimelineTrack& track, int32_t clipId) {
+                onClipMutated(track, clipId, ClipEnabledProperty::changeType);
+            }};
         struct PluginChangeBinding {
             std::shared_ptr<int> lifetime{std::make_shared<int>()};
             remidy::EventListenerId parameter_listener_id{};
@@ -177,11 +180,10 @@ namespace uapmd {
         std::string pending_track_reference_id_{};
         std::string pending_clip_reference_id_{};
 
-        // Copied under the lock so that extensions can be invoked without
-        // holding it; an extension may register or unregister another.
-        std::vector<ProjectSerializationExtension*> projectSerializationExtensionsSnapshot() const {
-            std::lock_guard<std::mutex> lock(project_serialization_extensions_mutex_);
-            return project_serialization_extensions_;
+        std::vector<TimelineTrack*> tracksWithMaster() {
+            auto result = tracks();
+            result.push_back(master_timeline_track_.get());
+            return result;
         }
 
         // Resolves a track index to its TimelineTrack, mapping
@@ -294,8 +296,8 @@ namespace uapmd {
             return bufferSizeInFrames_;
         }
 
-        std::vector<ProjectSerializationExtension*> serializationExtensions() const override {
-            return projectSerializationExtensionsSnapshot();
+        sequencer_detail::ProjectExtensionStore& projectExtensions() override {
+            return project_extensions_;
         }
 
         std::vector<uint8_t> lastKnownPluginState(int32_t instanceId) const override {
@@ -562,6 +564,8 @@ namespace uapmd {
             , history_(makeHistory(std::move(historyFactory)))
         {
             addProjectSerializationExtension(track_properties_serialization_);
+            // Before the freeze extension, whose restored renders a later clip change would revoke.
+            addProjectSerializationExtension(clip_enablement_serialization_);
             project_document_events_.setDeliveryHooks([this] {
                 project_selections_.beginDocumentBatch();
                 reconcileDocumentObjects();
@@ -856,41 +860,37 @@ namespace uapmd {
         }
 
         void addProjectSerializationExtension(ProjectSerializationExtension& extension) override {
-            std::lock_guard<std::mutex> lock(project_serialization_extensions_mutex_);
-            if (std::find(project_serialization_extensions_.begin(), project_serialization_extensions_.end(), &extension) ==
-                project_serialization_extensions_.end())
-                project_serialization_extensions_.push_back(&extension);
+            project_extensions_.add(extension);
         }
 
         void removeProjectSerializationExtension(ProjectSerializationExtension& extension) override {
-            std::lock_guard<std::mutex> lock(project_serialization_extensions_mutex_);
-            std::erase(project_serialization_extensions_, &extension);
+            project_extensions_.remove(extension);
         }
 
         bool saveProjectDataExtensions(
             UapmdProjectData& project,
             std::string& error) override {
-            return serializer_.saveProjectDataExtensions(project, error);
+            return project_extensions_.saveProjectData(project, error);
         }
 
         bool loadProjectDataExtensions(
             UapmdProjectData& project,
             std::string& error) override {
-            return serializer_.loadProjectDataExtensions(project, error);
+            return project_extensions_.loadProjectData(project, error);
         }
 
         bool saveProjectExtensionData(
             const std::filesystem::path& projectFile,
             const std::filesystem::path& projectDir,
             std::string& error) override {
-            return serializer_.saveProjectExtensionData(projectFile, projectDir, error);
+            return project_extensions_.saveExtensionData(projectFile, projectDir, error);
         }
 
         bool loadProjectExtensionData(
             const std::filesystem::path& projectFile,
             const std::filesystem::path& projectDir,
             std::string& error) override {
-            return serializer_.loadProjectExtensionData(projectFile, projectDir, error);
+            return project_extensions_.loadExtensionData(projectFile, projectDir, error);
         }
 
 

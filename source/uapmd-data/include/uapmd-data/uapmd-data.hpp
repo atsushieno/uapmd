@@ -35,6 +35,7 @@
 #include "detail/project/AudioGraphProvider.hpp"
 #include "detail/project/UapmdPluginGraphBuilder.hpp"
 #include "detail/project/ProjectArchive.hpp"
+#include "detail/project/ProjectSerialization.hpp"
 #include "detail/timeline/TimelineTypes.hpp"
 #include "detail/timeline/TimeReferenceResolver.hpp"
 #include "detail/timeline/TempoMap.hpp"

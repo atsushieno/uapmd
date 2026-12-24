@@ -51,6 +51,7 @@ target_sources(uapmd-data PRIVATE
         src/project/StemSeparator.cpp
         src/project/TrackImporter.cpp
         src/project/ProjectArchive.cpp
+        src/project/ProjectSerialization.cpp
         src/timeline/AudioFileSourceNode.cpp
         src/timeline/DeviceInputSourceNode.cpp
         src/timeline/MidiClipSourceNode.cpp
