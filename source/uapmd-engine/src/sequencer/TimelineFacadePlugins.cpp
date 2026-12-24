@@ -285,10 +285,22 @@ namespace uapmd {
                      connections = std::move(connections),
                      state = std::move(state),
                      error = std::move(error),
-                     completion = std::move(completion)]() mutable {if (!error.empty()) {
-                            if (completion)
-                                completion(ProjectUndoResult::failure(std::move(error)));
-                            return;
+                     completion = std::move(completion)]() mutable {
+                        if (!error.empty()) {
+                            if (isAddition) {
+                                if (completion)
+                                    completion(ProjectUndoResult::failure(std::move(error)));
+                                return;
+                            }
+                            // A dead or frozen plug-in cannot report its state, and is what the user
+                            // most needs to remove. Undo then restores the last state known here.
+                            if (state.empty())
+                                if (const auto known = plugin_state_values_.find(instanceId);
+                                    known != plugin_state_values_.end())
+                                    state = known->second;
+                            remidy::Logger::global()->logWarning(
+                                "Removing plug-in instance %d without its current state: %s",
+                                instanceId, error.c_str());
                         }
                         if (!isAddition && !engine_.removePluginInstance(instanceId)) {
                             if (completion)

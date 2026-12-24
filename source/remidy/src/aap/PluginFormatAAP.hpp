@@ -2,6 +2,8 @@
 
 #include "remidy/remidy.hpp"
 #include "remidy/detail/queued-state-operations.hpp"
+#include <atomic>
+#include <memory>
 #include <stdexcept>
 #include <aap/core/host/gui-helper.h>
 #include <aap/core/host/plugin-connections.h>
@@ -515,7 +517,9 @@ namespace remidy {
     class PluginFormatAAPImpl : public PluginFormatAAP {
         aap::PluginListSnapshot plugin_list_snapshot;
         aap::PluginClientConnectionList* plugin_client_connections;
-        std::unique_ptr<aap::PluginClient> android_host;
+        // These two are shared with the teardown threads, which may outlive this format.
+        std::shared_ptr<aap::PluginClient> android_host;
+        std::shared_ptr<std::atomic<int32_t>> overdue_teardowns_{std::make_shared<std::atomic<int32_t>>(0)};
         PluginScanningAAP scanning_{this};
 
     public:

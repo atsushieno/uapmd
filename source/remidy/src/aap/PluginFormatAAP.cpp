@@ -1,6 +1,11 @@
 #include "PluginFormatAAP.hpp"
 #include "detail/plugin-format-aap.hpp"
 
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
 #include <aap/core/host/plugin-client-system.h>
 #include <aap/core/host/android/audio-plugin-host-android.h>
 
@@ -9,6 +14,11 @@
 #endif
 
 namespace remidy {
+
+namespace {
+constexpr std::chrono::milliseconds TEARDOWN_TIMEOUT{1000};
+constexpr std::chrono::milliseconds OVERDUE_TEARDOWN_TIMEOUT{50};
+}
 
 std::unique_ptr<PluginFormatAAP>
 PluginFormatAAP::create() {
@@ -22,13 +32,43 @@ PluginFormatAAPImpl::PluginFormatAAPImpl() {
     plugin_list_snapshot = aap::PluginListSnapshot::queryServices();
     // FIXME: retrieve serviceConnectorInstanceId, not 0
     plugin_client_connections = aap::getPluginConnectionListByConnectorInstanceId(0, true);
-    android_host = std::make_unique<aap::PluginClient>(plugin_client_connections, &plugin_list_snapshot);
+    android_host = std::make_shared<aap::PluginClient>(plugin_client_connections, &plugin_list_snapshot);
 }
 
 void PluginFormatAAPImpl::destroyInstance(aap::PluginInstance* instance) {
     if (!android_host || !instance)
         return;
-    android_host->destroyInstance(instance);
+    if (instance->isOnExtensionWorkerThread()) {
+        // It defers the teardown until that worker has returned, so there is nothing to wait for.
+        android_host->destroyInstance(instance);
+        return;
+    }
+    // The service may need its own main thread to destroy the plug-in, so the Binder call does not
+    // return while that thread is frozen. It must not take the host's main thread with it.
+    struct Teardown {
+        std::mutex mutex;
+        std::condition_variable finished_condition;
+        bool finished{false};
+        bool overdue{false};
+    };
+    auto teardown = std::make_shared<Teardown>();
+    std::thread([host = android_host, instance, teardown, overdueCount = overdue_teardowns_] {
+        host->destroyInstance(instance);
+        std::lock_guard lock(teardown->mutex);
+        teardown->finished = true;
+        if (teardown->overdue)
+            overdueCount->fetch_sub(1);
+        teardown->finished_condition.notify_one();
+    }).detach();
+
+    // With one already overdue, closing a project must not wait again for each of its instances.
+    const auto timeout = overdue_teardowns_->load() > 0 ? OVERDUE_TEARDOWN_TIMEOUT : TEARDOWN_TIMEOUT;
+    std::unique_lock lock(teardown->mutex);
+    if (teardown->finished_condition.wait_for(lock, timeout, [&] { return teardown->finished; }))
+        return;
+    teardown->overdue = true;
+    overdue_teardowns_->fetch_add(1);
+    Logger::global()->logWarning("An AAP plug-in service is not responding. Its instance is released in the background.");
 }
 
 const aap::PluginInformation *
