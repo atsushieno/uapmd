@@ -43,9 +43,11 @@ namespace uapmd::sequencer_detail {
         std::unordered_set<std::string> saved_tracks_;
 
     public:
+        static constexpr std::string_view kExtensionId{"track-properties"};
+
         explicit TrackPropertiesSerialization(TimelineTrackSource tracks) : tracks_(std::move(tracks)) {}
 
-        std::string_view extensionId() const override { return "track-properties"; }
+        std::string_view extensionId() const override { return kExtensionId; }
 
         bool saveProjectData(UapmdProjectData& project, std::string& error) override;
         bool saveProjectExtensionData(ProjectSerializationWriteContext& context, std::string& error) override;
@@ -278,7 +280,7 @@ namespace uapmd::sequencer_detail {
             std::string& error);
 
     public:
-        // Reads the project and its graph files, touching nothing live. Fails when any of them is damaged.
+        // Reads the project, its graph files and track sidecars, touching nothing live. Fails when any is damaged.
         bool read(
             const std::filesystem::path& projectFile,
             const AudioGraphProviderRegistry& providers,

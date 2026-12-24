@@ -622,7 +622,9 @@ namespace uapmd::sequencer_detail {
             return false;
 
         try {
-            const auto root = choc::json::parse(std::string(bytes->begin(), bytes->end()));
+            const std::string text(bytes->begin(), bytes->end());
+            checkJsonText(text);
+            const auto root = choc::json::parse(text);
             if (!root.isObject()) {
                 error = "Expected an output panner sidecar object.";
                 return false;
@@ -667,7 +669,7 @@ namespace uapmd::sequencer_detail {
                 track->outputPanners(std::move(panners));
             }
             return true;
-        } catch (const choc::json::ParseError& exception) {
+        } catch (const std::exception& exception) {
             error = exception.what();
             return false;
         }
@@ -826,24 +828,32 @@ namespace uapmd::sequencer_detail {
             std::vector<uint8_t>(json.begin(), json.end()), error);
     }
 
-    bool TrackPropertiesSerialization::loadProjectExtensionData(
-        ProjectSerializationReadContext& context, std::string& error) {
+    namespace {
+    // Updates the given properties, keyed by track reference id, and drops the tracks the file does not cover.
+    bool readTrackProperties(
+        ProjectSerializationReadContext& context,
+        std::map<std::string, TrackProperties>& tracks,
+        std::string& error) {
         // Absence is normal for older projects. Other read failures are reported.
         std::error_code ec;
-        const auto file = context.projectDirectory() / "extensions" / "track-properties" / "tracks.json";
+        const auto file = extensionDataRoot(context.projectDirectory(), TrackPropertiesSerialization::kExtensionId) / "tracks.json";
         const bool exists = std::filesystem::exists(file, ec);
         if (ec) {
             error = ec.message();
             return false;
         }
-        if (!exists)
+        if (!exists) {
+            tracks.clear();
             return true;
-        const auto bytes = context.readExtensionFile(extensionId(), "tracks.json", error);
+        }
+        const auto bytes = context.readExtensionFile(TrackPropertiesSerialization::kExtensionId, "tracks.json", error);
         if (!bytes)
             return false;
 
         try {
-            const auto root = choc::json::parse(std::string(bytes->begin(), bytes->end()));
+            const std::string text(bytes->begin(), bytes->end());
+            checkJsonText(text);
+            const auto root = choc::json::parse(text);
             if (!root.isObject() || !root.hasObjectMember("version")
                 || !root["version"].isInt() || root["version"].getInt64() != 1
                 || !root.hasObjectMember("tracks") || !root["tracks"].isObject()) {
@@ -851,12 +861,9 @@ namespace uapmd::sequencer_detail {
                 return false;
             }
             const auto entries = root["tracks"];
-            std::map<TimelineTrack*, TrackProperties> parsed;
-            for (auto* track : tracks_()) {
-                if (!track || !entries.hasObjectMember(track->referenceId()))
-                    continue;
-                const auto entry = entries[track->referenceId()];
-                auto properties = track->properties();
+            std::erase_if(tracks, [&](const auto& track) { return !entries.hasObjectMember(track.first); });
+            for (auto& [referenceId, properties] : tracks) {
+                const auto entry = entries[referenceId];
                 if (!entry.isObject())
                     throw std::runtime_error("Expected a track properties object.");
                 if (entry.hasObjectMember("path")) {
@@ -883,15 +890,29 @@ namespace uapmd::sequencer_detail {
                 }
                 if (!properties.valid())
                     throw std::runtime_error("Invalid track properties.");
-                parsed.emplace(track, std::move(properties));
             }
-            for (const auto& [track, properties] : parsed)
-                track->properties(properties);
             return true;
         } catch (const std::exception& exception) {
             error = exception.what();
             return false;
         }
+    }
+    } // namespace
+
+    bool TrackPropertiesSerialization::loadProjectExtensionData(
+        ProjectSerializationReadContext& context, std::string& error) {
+        const auto tracks = tracks_();
+        std::map<std::string, TrackProperties> loaded;
+        for (const auto* track : tracks)
+            if (track)
+                loaded.emplace(track->referenceId(), track->properties());
+        if (!readTrackProperties(context, loaded, error))
+            return false;
+        for (auto* track : tracks)
+            if (track)
+                if (const auto it = loaded.find(track->referenceId()); it != loaded.end())
+                    track->properties(it->second);
+        return true;
     }
 
     bool ClipEnablementSerialization::saveProjectExtensionData(
@@ -1447,10 +1468,20 @@ namespace uapmd::sequencer_detail {
         }
         project_file_ = projectFile;
         project_dir_ = projectFile.parent_path();
-        FilesystemProjectSerializationReadContext pannerContext(project_file_, project_dir_);
-        std::string pannerError;
-        if (!loadOutputPanners(*project_, pannerContext, pannerError)) {
-            error = "Failed to load output panners: " + pannerError;
+        FilesystemProjectSerializationReadContext context(project_file_, project_dir_);
+        std::string sidecarError;
+        if (!loadOutputPanners(*project_, context, sidecarError)) {
+            error = "Failed to load output panners: " + sidecarError;
+            return false;
+        }
+        // Only validated here: the extension applies them once the live tracks exist.
+        std::map<std::string, TrackProperties> trackProperties;
+        for (const auto* track : project_->tracks())
+            trackProperties.emplace(track->referenceId(), TrackProperties{});
+        if (const auto* masterTrack = project_->masterTrack())
+            trackProperties.emplace(masterTrack->referenceId(), TrackProperties{});
+        if (!readTrackProperties(context, trackProperties, sidecarError)) {
+            error = "Failed to load track properties: " + sidecarError;
             return false;
         }
         for (auto* track : project_->tracks())
