@@ -369,6 +369,9 @@ MainWindow::MainWindow(GuiDefaults defaults)
             trackList_.markDirty();
         });
 
+    save_listener_ = uapmd_app::AppModel::instance().sequencer().engine()->timeline()
+        .projectDocumentEvents().addProjectDocumentEventListener(*this);
+
     // Set up AudioDeviceSettings callbacks
     audioDeviceSettings_.setOnDeviceChanged([this]() {
         handleAudioDeviceChange();
@@ -976,6 +979,8 @@ void MainWindow::shutdown() {
     android_plugin_editors_.clear();
     AndroidPluginEditor::sync({});
 #endif
+    uapmd_app::AppModel::instance().sequencer().engine()->timeline()
+        .projectDocumentEvents().removeProjectDocumentEventListener(save_listener_);
     timelineEditor_.pluginGraphEditor().hide();
     // Editor instances may contain code from dynamically loaded addins.
     timelineEditor_.setClipEditorRegistry(nullptr);
@@ -2161,6 +2166,8 @@ void MainWindow::handleSaveProject() {
                         platformError("Save Failed", ioResult.error);
                         return;
                     }
+                    if (!save_warning_.empty())
+                        platformWarning("Project Saved with Warnings", save_warning_);
                     const auto pending = postSaveAction_;
                     postSaveAction_ = PostSaveAction::None;
                     switch (pending) {

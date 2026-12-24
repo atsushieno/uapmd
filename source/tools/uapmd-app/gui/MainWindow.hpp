@@ -62,7 +62,7 @@ struct GuiDefaults {
     bool noConfirmOnQuit = false;
 };
 
-class MainWindow {
+class MainWindow : private uapmd::ProjectDocumentEventListener {
         bool isOpen_ = true;
         bool closeRequested_ = false;
         bool closeRequestHandled_ = false;
@@ -76,6 +76,12 @@ class MainWindow {
 #endif
         };
         PostSaveAction postSaveAction_ = PostSaveAction::None;
+        uapmd::ProjectDocumentEventListenerToken save_listener_{};
+        // Reported by a save before its document is written, shown afterwards.
+        std::string save_warning_;
+        void projectSaved(const uapmd::ProjectDocumentEvent& event) override {
+            save_warning_ = event.details().getAs<std::string>("warning").value_or("");
+        }
         bool showUnsavedProjectDialog_ = false;
         bool showNewProjectDialog_ = false;
         bool noConfirmOnQuit_ = false;

@@ -48,6 +48,8 @@ namespace uapmd::timeline_detail {
         std::optional<ProjectRevision> recovery_revision;
         bool emit_document_event{true};
         bool mark_history_saved{true};
+        // One line for each plug-in saved without its current state.
+        std::string warning;
         TimelineFacade::ProjectSaveCallback callback;
     };
 

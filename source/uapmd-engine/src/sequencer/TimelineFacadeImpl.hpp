@@ -298,6 +298,15 @@ namespace uapmd {
             return projectSerializationExtensionsSnapshot();
         }
 
+        std::vector<uint8_t> lastKnownPluginState(int32_t instanceId) const override {
+            const auto known = plugin_state_values_.find(instanceId);
+            return known == plugin_state_values_.end() ? std::vector<uint8_t>{} : known->second;
+        }
+
+        void setLastKnownPluginState(int32_t instanceId, std::vector<uint8_t> state) override {
+            plugin_state_values_[instanceId] = std::move(state);
+        }
+
         void stageTrackReferenceId(std::string referenceId) override {
             pending_track_reference_id_ = std::move(referenceId);
         }

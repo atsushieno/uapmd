@@ -377,10 +377,22 @@ namespace uapmd::timeline_detail {
         auto storeState = [this, operation, complete](std::vector<uint8_t> state, std::string error) {
             const auto& pending = operation->pending_states[operation->next_pending_state];
             if (!error.empty()) {
-                complete({false, std::format(
-                    "Failed to retrieve plugin state for instance {}: {}",
-                    pending.instance_id, error)});
-                return;
+                // A dead or frozen plug-in must not keep the rest of the project from being saved.
+                if (state.empty())
+                    state = host_.lastKnownPluginState(pending.instance_id);
+                auto warning = std::format("{} ({}) {}", pending.instance->displayName(), pending.scope_label,
+                    state.empty()
+                        ? "could not report its settings, and they were not saved."
+                        : "could not report its settings. The last known ones were saved.");
+                remidy::Logger::global()->logWarning("Project save: %s %s", warning.c_str(), error.c_str());
+                if (!operation->warning.empty())
+                    operation->warning += '\n';
+                operation->warning += warning;
+                if (state.empty()) {
+                    ++operation->next_pending_state;
+                    runPendingPluginStateCaptures(operation, complete);
+                    return;
+                }
             }
 
             std::string writeError;
@@ -398,7 +410,8 @@ namespace uapmd::timeline_detail {
         };
         auto captured = [operation, storeState = std::move(storeState)](
                 std::vector<uint8_t> state, std::string error, void*) {
-            if (operation->recovery_revision && !remidy::EventLoop::runningOnMainThread()) {
+            const bool needsKnownState = !error.empty() && state.empty();
+            if ((operation->recovery_revision || needsKnownState) && !remidy::EventLoop::runningOnMainThread()) {
                 remidy::EventLoop::enqueueTaskOnMainThread(
                     [storeState, state = std::move(state), error = std::move(error)]() mutable {
                         storeState(std::move(state), std::move(error));
@@ -475,6 +488,8 @@ namespace uapmd::timeline_detail {
                 ProjectDocumentEventKind::ProjectSaved, "project-saved");
             savedEvent.setProjectId(operation.project_file.string())
                 .setDetail("source.file", operation.project_file.string());
+            if (!operation.warning.empty())
+                savedEvent.setDetail("warning", operation.warning);
             host_.emitProjectDocumentEvent(std::move(savedEvent));
         }
         complete({true, {}});
@@ -887,6 +902,7 @@ namespace uapmd::timeline_detail {
         }
         std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), {});
         instance->loadStateSync(data);
+        host_.setLastKnownPluginState(instanceId, std::move(data));
     }
 
     void TimelineProjectSerializer::restoreProjectTracks(ProjectLoadRun& run) {

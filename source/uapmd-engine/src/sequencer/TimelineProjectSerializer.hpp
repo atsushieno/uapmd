@@ -50,6 +50,11 @@ namespace uapmd::timeline_detail {
         virtual void emitMasterTrackChanged(std::string type) = 0;
         virtual void notifyTimelineChanged() = 0;
 
+        // The state to fall back to when a plug-in cannot report its current
+        // one; empty when none is known. Model thread only.
+        virtual std::vector<uint8_t> lastKnownPluginState(int32_t instanceId) const = 0;
+        virtual void setLastKnownPluginState(int32_t instanceId, std::vector<uint8_t> state) = 0;
+
         // A load recreates objects under the identities they were saved with,
         // by staging the next identity before asking the timeline to create
         // the object. Staging an empty string means "allocate as usual".
