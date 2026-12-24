@@ -68,7 +68,10 @@ std::optional<choc::value::Value> parseGraphJsonObject(const std::vector<uint8_t
     if (bytes.empty())
         return std::nullopt;
 
-    auto root = choc::json::parse(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    // A string, not a view: choc reads up to a terminating null.
+    const std::string text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    sequencer_detail::checkJsonText(text);
+    auto root = choc::json::parse(text);
     if (!root.isObject())
         return std::nullopt;
     return root;
@@ -780,16 +783,20 @@ LoadedProjectGraph AudioGraphProviderRegistry::loadWithAnyProvider(
     auto attempt = [&](const AudioGraphProvider* provider) -> LoadedProjectGraph {
         if (!provider)
             return {};
-        auto data = loadSerializedProjectGraph(*provider, metadata, bytes);
-        if (!data)
-            return {};
-        return {provider, std::move(data)};
+        try {
+            auto data = loadSerializedProjectGraph(*provider, metadata, bytes);
+            if (!data)
+                return {};
+            return {provider, std::move(data)};
+        } catch (const std::exception& e) {
+            return {.error = e.what()};
+        }
     };
 
     // The recorded graph type is the first thing to try, so that a graph
     // reopened by the provider that wrote it takes the same path it always has.
     const auto* preferred = get(metadata.graphType());
-    if (auto loaded = attempt(preferred); loaded.provider)
+    if (auto loaded = attempt(preferred); loaded.provider || !loaded.error.empty())
         return loaded;
 
     for (const auto& provider : providers_) {

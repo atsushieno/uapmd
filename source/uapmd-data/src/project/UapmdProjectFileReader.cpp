@@ -475,7 +475,10 @@ namespace uapmd {
         std::string content = buffer.str();
 
         // Parse JSON
+        sequencer_detail::checkJsonText(content);
         auto root = choc::json::parse(content);
+        if (!root.isObject())
+            return nullptr;
         auto project = UapmdProjectData::create();
 
         if (root.hasObjectMember("settings") && root["settings"].isObject()) {

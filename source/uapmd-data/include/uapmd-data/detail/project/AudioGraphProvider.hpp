@@ -64,6 +64,8 @@ std::unique_ptr<UapmdProjectPluginGraphData> loadSerializedProjectGraph(
 struct LoadedProjectGraph {
     const AudioGraphProvider* provider{};
     std::unique_ptr<UapmdProjectPluginGraphData> data{};
+    // Set when the provider the graph was saved with is present but could not parse it.
+    std::string error{};
 };
 
 class AudioGraphProviderRegistry {

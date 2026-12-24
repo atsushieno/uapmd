@@ -6,7 +6,6 @@
 #include <cmath>
 #include <format>
 #include <fstream>
-#include <iostream>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -718,6 +717,38 @@ namespace uapmd::sequencer_detail {
 
     } // namespace
 
+    void checkJsonText(std::string_view text) {
+        bool inString = false;
+        bool escaped = false;
+        for (size_t i = 0; i < text.size();) {
+            const auto lead = static_cast<uint8_t>(text[i++]);
+            const int extraBytes = lead < 0x80 ? 0
+                : (lead >> 5) == 0x06 ? 1
+                : (lead >> 4) == 0x0E ? 2
+                : (lead >> 3) == 0x1E ? 3
+                : -1;
+            if (extraBytes < 0)
+                throw std::runtime_error("Illegal UTF-8 data");
+            uint32_t codePoint = lead & (0x3Fu >> extraBytes);
+            for (int k = 0; k < extraBytes; ++k) {
+                if (i == text.size() || (static_cast<uint8_t>(text[i]) >> 6) != 0x02)
+                    throw std::runtime_error("Illegal UTF-8 data");
+                codePoint = (codePoint << 6) | (static_cast<uint8_t>(text[i++]) & 0x3Fu);
+            }
+            if (extraBytes == 3 && codePoint > 0x10FFFF)
+                throw std::runtime_error("Illegal UTF-8 data");
+
+            if (escaped)
+                escaped = false;
+            else if (lead == '"')
+                inString = !inString;
+            else if (inString && lead == '\\')
+                escaped = true;
+        }
+        if (inString)
+            throw std::runtime_error("Unexpected end of file in a string");
+    }
+
     bool writeProjectTrackGraph(
         UapmdProjectTrackData& track,
         const AudioGraphProvider* provider,
@@ -1396,12 +1427,20 @@ namespace uapmd::sequencer_detail {
         return std::vector<uint8_t>(std::istreambuf_iterator<char>(input), {});
     }
 
-    bool ProjectLoadSession::read(const std::filesystem::path& projectFile, std::string& error) {
+    bool ProjectLoadSession::read(
+        const std::filesystem::path& projectFile,
+        const AudioGraphProviderRegistry& providers,
+        std::string& error) {
         if (projectFile.empty()) {
             error = "Project path is empty";
             return false;
         }
-        project_ = UapmdProjectDataReader::read(projectFile);
+        try {
+            project_ = UapmdProjectDataReader::read(projectFile);
+        } catch (const std::exception& e) {
+            error = std::format("Failed to parse project file: {}", e.what());
+            return false;
+        }
         if (!project_) {
             error = "Failed to parse project file";
             return false;
@@ -1414,18 +1453,29 @@ namespace uapmd::sequencer_detail {
             error = "Failed to load output panners: " + pannerError;
             return false;
         }
-        if (auto* masterTrack = project_->masterTrack())
+        for (auto* track : project_->tracks())
+            if (!planTrackGraph(*track, providers, error))
+                return false;
+        if (auto* masterTrack = project_->masterTrack()) {
             has_master_track_clips_ = !masterTrack->clips().empty();
+            return planTrackGraph(*masterTrack, providers, error);
+        }
         return true;
     }
 
-    ProjectTrackGraphPlan ProjectLoadSession::planTrackGraph(
+    ProjectTrackGraphPlan ProjectLoadSession::takeGraphPlan(UapmdProjectTrackData& track) {
+        auto plan = graph_plans_.extract(&track);
+        return plan.empty() ? ProjectTrackGraphPlan{} : std::move(plan.mapped());
+    }
+
+    bool ProjectLoadSession::planTrackGraph(
         UapmdProjectTrackData& track,
-        const AudioGraphProviderRegistry& providers) const {
-        ProjectTrackGraphPlan plan;
+        const AudioGraphProviderRegistry& providers,
+        std::string& error) {
         auto* graphData = track.graph();
         if (!graphData)
-            return plan;
+            return true;
+        auto& plan = graph_plans_[&track];
         const auto externalGraphFile = graphData->externalFile();
         const AudioGraphProvider* provider = nullptr;
 
@@ -1438,8 +1488,13 @@ namespace uapmd::sequencer_detail {
             const auto graphFile = makeAbsolutePath(project_dir_, externalGraphFile);
             std::vector<uint8_t> graphBytes;
             std::ifstream graphInput(graphFile, std::ios::binary);
-            if (graphInput)
+            if (graphInput) {
                 graphBytes.assign(std::istreambuf_iterator<char>(graphInput), {});
+                if (graphBytes.empty()) {
+                    error = std::format("Graph file {} is damaged: it is empty", graphFile.string());
+                    return false;
+                }
+            }
 
             // Which provider can load this is decided by asking them, not by
             // matching the recorded graph type: a graph written by one provider
@@ -1448,6 +1503,10 @@ namespace uapmd::sequencer_detail {
             auto loaded = graphBytes.empty()
                 ? LoadedProjectGraph{}
                 : providers.loadWithAnyProvider(*graphData, graphBytes);
+            if (!loaded.error.empty()) {
+                error = std::format("Graph file {} is damaged: {}", graphFile.string(), loaded.error);
+                return false;
+            }
 
             if (loaded.provider) {
                 provider = loaded.provider;
@@ -1462,25 +1521,25 @@ namespace uapmd::sequencer_detail {
                 // this graph type is absent or disabled. The project data is
                 // rebuilt from scratch on save, so the live track has to carry
                 // the bytes for saving to write them back untouched.
-                std::cerr << "Warning: No audio graph provider could load graph type \""
-                          << graphData->graphType()
-                          << "\". The track runs with the default graph; its saved "
-                             "graph is preserved unchanged." << std::endl;
+                plan.warnings.push_back(std::format(
+                    "No audio graph provider could load graph type \"{}\". The track runs with the "
+                    "default graph; its saved graph is preserved unchanged.", graphData->graphType()));
                 plan.unresolved_graph_type = graphData->graphType();
                 plan.unresolved_graph = std::move(graphBytes);
-                return plan;
+                return true;
             } else {
-                std::cerr << "Warning: Failed to read external graph file "
-                          << graphFile << ". Falling back to embedded graph data." << std::endl;
+                plan.warnings.push_back(std::format(
+                    "Failed to read external graph file \"{}\". Falling back to embedded graph data.",
+                    graphFile.string()));
                 provider = providers.get(graphData->graphType());
             }
         }
 
         if (!provider)
-            return plan;
+            return true;
         for (auto& node : provider->getPluginNodeDataListFrom(graphData)) {
             if (node.format.empty()) {
-                std::cerr << "Warning: Skipping plugin node with missing format while loading project." << std::endl;
+                plan.warnings.push_back("Skipping plugin node with missing format while loading project.");
                 continue;
             }
             auto stateFile = node.state_file.empty()
@@ -1488,7 +1547,7 @@ namespace uapmd::sequencer_detail {
                 : makeAbsolutePath(project_dir_, node.state_file);
             plan.plugins.push_back({std::move(node), std::move(stateFile)});
         }
-        return plan;
+        return true;
     }
 
     std::filesystem::path ProjectLoadSession::clipFile(UapmdProjectClipData& clip) const {

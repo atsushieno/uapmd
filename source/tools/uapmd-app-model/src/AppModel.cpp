@@ -3997,8 +3997,10 @@ void uapmd_app::AppModel::loadProject(const std::filesystem::path& projectFile, 
     // Validate before replacing the current project: tearDownProjectInstances()
     // is destructive, while TimelineFacade::loadProject() otherwise performs
     // this validation internally before touching the existing timeline.
-    if (!UapmdProjectDataReader::read(projectFile)) {
-        callback({false, "Failed to parse project file"});
+    std::string error;
+    if (!sequencer_detail::ProjectLoadSession{}.read(
+            projectFile, sequencer_.engine()->timeline().audioGraphProviderRegistry(), error)) {
+        callback({false, std::move(error)});
         return;
     }
 

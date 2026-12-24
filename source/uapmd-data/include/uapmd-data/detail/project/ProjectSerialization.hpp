@@ -31,6 +31,9 @@ namespace uapmd {
 
 namespace uapmd::sequencer_detail {
 
+    // Throws on malformed UTF-8 and unterminated strings, which choc's JSON parser reads past instead of reporting.
+    void checkJsonText(std::string_view text);
+
     // Lists the live tracks, the master track last.
     using TimelineTrackSource = std::function<std::vector<TimelineTrack*>()>;
 
@@ -248,6 +251,7 @@ namespace uapmd::sequencer_detail {
         // Set when no provider could load the graph; the track must carry it to the next save.
         std::string unresolved_graph_type{};
         std::vector<uint8_t> unresolved_graph{};
+        std::vector<std::string> warnings{};
     };
 
     std::optional<std::vector<uint8_t>> readPluginStateFile(const std::filesystem::path& file);
@@ -264,10 +268,21 @@ namespace uapmd::sequencer_detail {
         std::filesystem::path project_dir_{};
         std::unique_ptr<UapmdProjectData> project_{};
         bool has_master_track_clips_{false};
+        std::unordered_map<UapmdProjectTrackData*, ProjectTrackGraphPlan> graph_plans_{};
         std::unordered_map<UapmdProjectClipData*, LoadedClip> loaded_clips_{};
 
+        // Loads the track's graph with whichever provider can, and lists its plug-ins.
+        bool planTrackGraph(
+            UapmdProjectTrackData& track,
+            const AudioGraphProviderRegistry& providers,
+            std::string& error);
+
     public:
-        bool read(const std::filesystem::path& projectFile, std::string& error);
+        // Reads the project and its graph files, touching nothing live. Fails when any of them is damaged.
+        bool read(
+            const std::filesystem::path& projectFile,
+            const AudioGraphProviderRegistry& providers,
+            std::string& error);
 
         const std::filesystem::path& projectFile() const { return project_file_; }
         const std::filesystem::path& projectDirectory() const { return project_dir_; }
@@ -275,10 +290,8 @@ namespace uapmd::sequencer_detail {
         // When false, tempo and time signatures come from the tracks' MIDI clips.
         bool hasMasterTrackClips() const { return has_master_track_clips_; }
 
-        // Loads the track's graph with whichever provider can, and lists its plug-ins.
-        ProjectTrackGraphPlan planTrackGraph(
-            UapmdProjectTrackData& track,
-            const AudioGraphProviderRegistry& providers) const;
+        // Empty for a track without a graph.
+        ProjectTrackGraphPlan takeGraphPlan(UapmdProjectTrackData& track);
 
         // Absolute; empty when the clip has no file.
         std::filesystem::path clipFile(UapmdProjectClipData& clip) const;

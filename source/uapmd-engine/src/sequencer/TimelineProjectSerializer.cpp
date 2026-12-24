@@ -190,7 +190,8 @@ namespace uapmd::timeline_detail {
         TimelineFacade::ProjectLoadCallback callback) {
         ProjectLoadRun run;
         // Until the reset below, a failure leaves the current document untouched.
-        if (!canReplaceDocument("loading a project", run.error) || !run.session->read(projectFile, run.error)) {
+        if (!canReplaceDocument("loading a project", run.error)
+            || !run.session->read(projectFile, facade_.audioGraphProviderRegistry(), run.error)) {
             callback({false, std::move(run.error)});
             return;
         }
@@ -322,7 +323,9 @@ namespace uapmd::timeline_detail {
         ProjectLoadRun& run,
         UapmdProjectTrackData& projectTrack,
         int32_t trackIndex) {
-        auto plan = run.session->planTrackGraph(projectTrack, facade_.audioGraphProviderRegistry());
+        auto plan = run.session->takeGraphPlan(projectTrack);
+        for (const auto& warning : plan.warnings)
+            std::cerr << "Warning: " << warning << std::endl;
         if (!plan.unresolved_graph.empty())
             if (auto* sequencerTrack = resolveLoadedSequencerTrack(trackIndex))
                 sequencerTrack->unresolvedGraph(
