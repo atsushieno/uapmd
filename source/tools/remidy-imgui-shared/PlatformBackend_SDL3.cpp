@@ -128,10 +128,11 @@ public:
         currentWindow->sdlRenderer = sdlRenderer;
         return currentWindow;
 #elif defined(__ANDROID__)
-        // Android: Create fullscreen window
+        // Without RESIZABLE, SDL locks Android orientation to the initial aspect ratio.
         SDL_Window* window = SDL_CreateWindow(
             title, width, height,
-            SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_TRANSPARENT
+            SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE |
+            SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_TRANSPARENT
         );
 
         if (!window) {
