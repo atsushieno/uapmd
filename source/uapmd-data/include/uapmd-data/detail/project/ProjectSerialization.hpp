@@ -126,19 +126,19 @@ namespace uapmd::sequencer_detail {
         const std::string& scopeLabel,
         std::string& error);
 
+    // A graph captured before its plug-ins were unloaded, saved in place of the live one.
+    struct CapturedProjectGraph {
+        struct Plugin {
+            int32_t instance_id{-1};
+            std::vector<uint8_t> state{};
+            std::function<void(const std::string& relativePath)> set_state_file{};
+        };
+        UapmdProjectPluginGraphData* data{};
+        std::vector<Plugin> plugins{};
+    };
+
     // What a live track contributes to a save, beyond its authored TimelineTrack.
     struct ProjectTrackSaveState {
-        // A graph captured before its plug-ins were unloaded, saved in place of the live one.
-        struct CapturedGraph {
-            struct Plugin {
-                int32_t instance_id{-1};
-                std::vector<uint8_t> state{};
-                std::function<void(const std::string& relativePath)> set_state_file{};
-            };
-            UapmdProjectPluginGraphData* data{};
-            std::vector<Plugin> plugins{};
-        };
-
         double volume{1.0};
         TrackOutputPanners output_panners{};
         bool muted{false};
@@ -147,7 +147,7 @@ namespace uapmd::sequencer_detail {
         std::vector<int32_t> instance_ids{};
         std::string unresolved_graph_type{};
         std::vector<uint8_t> unresolved_graph{};
-        std::optional<CapturedGraph> captured_graph{};
+        std::optional<CapturedProjectGraph> captured_graph{};
     };
 
     // One project save. Add the tracks on the model thread, then call write():
