@@ -21,7 +21,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">UAPMD<span id="projectnumber">&#160;0.7.0</span>
+   <div id="projectname">UAPMD<span id="projectnumber">&#160;main</span>
    </div>
   </td>
  </tr>
@@ -256,6 +256,12 @@ bool&#160;</td><td class="memItemRight" valign="bottom"><b>isAudioEngineEnabled<
 <tr class="memitem:a05235db564c484176eee697c6cd28789" id="r_a05235db564c484176eee697c6cd28789"><td class="memItemLeft" align="right" valign="top"><a id="a05235db564c484176eee697c6cd28789" name="a05235db564c484176eee697c6cd28789"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>setAudioEngineEnabled</b> (bool enabled)</td></tr>
 <tr class="separator:a05235db564c484176eee697c6cd28789"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ae894d359d8c9886ef911deca0e78be1f" id="r_ae894d359d8c9886ef911deca0e78be1f"><td class="memItemLeft" align="right" valign="top"><a id="ae894d359d8c9886ef911deca0e78be1f" name="ae894d359d8c9886ef911deca0e78be1f"></a>
+bool&#160;</td><td class="memItemRight" valign="bottom"><b>isReloadingPlugins</b> () const</td></tr>
+<tr class="separator:ae894d359d8c9886ef911deca0e78be1f"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:aa02f508ec004200cc45c591e67b6a21c" id="r_aa02f508ec004200cc45c591e67b6a21c"><td class="memItemLeft" align="right" valign="top"><a id="aa02f508ec004200cc45c591e67b6a21c" name="aa02f508ec004200cc45c591e67b6a21c"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>reloadAllPlugins</b> (std::function&lt; void(std::string)&gt; completed)</td></tr>
+<tr class="separator:aa02f508ec004200cc45c591e67b6a21c"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac003fd03874d29674cd01bc7f203860b" id="r_ac003fd03874d29674cd01bc7f203860b"><td class="memItemLeft" align="right" valign="top"><a id="ac003fd03874d29674cd01bc7f203860b" name="ac003fd03874d29674cd01bc7f203860b"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>shutdownAudioEngine</b> ()</td></tr>
 <tr class="separator:ac003fd03874d29674cd01bc7f203860b"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -508,9 +514,12 @@ void&#160;</td><td class="memItemRight" valign="bottom"><b>newProject</b> (std::
 <tr class="memitem:adbb7e421a47bfb0477238581e9b46890" id="r_adbb7e421a47bfb0477238581e9b46890"><td class="memItemLeft" align="right" valign="top"><a id="adbb7e421a47bfb0477238581e9b46890" name="adbb7e421a47bfb0477238581e9b46890"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>saveProjectToDocument</b> (<a class="el" href="../../d1/da2/structuapmd_1_1DocumentHandle.html">uapmd::DocumentHandle</a> handle, uapmd::IDocumentProvider::WriteCallback callback)</td></tr>
 <tr class="separator:adbb7e421a47bfb0477238581e9b46890"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:a196bf5085b7bb8da0a96a57d422a26d1" id="r_a196bf5085b7bb8da0a96a57d422a26d1"><td class="memItemLeft" align="right" valign="top"><a id="a196bf5085b7bb8da0a96a57d422a26d1" name="a196bf5085b7bb8da0a96a57d422a26d1"></a>
-void&#160;</td><td class="memItemRight" valign="bottom"><b>loadProjectFromResolvedPath</b> (const std::filesystem::path &amp;file, std::function&lt; void(<a class="el" href="../../d3/de1/structuapmd__app_1_1AppModel_1_1ProjectResult.html">ProjectResult</a>)&gt; callback)</td></tr>
-<tr class="separator:a196bf5085b7bb8da0a96a57d422a26d1"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a6ccfee24315070e256c54589d39dbca2" id="r_a6ccfee24315070e256c54589d39dbca2"><td class="memItemLeft" align="right" valign="top"><a id="a6ccfee24315070e256c54589d39dbca2" name="a6ccfee24315070e256c54589d39dbca2"></a>
+void&#160;</td><td class="memItemRight" valign="bottom"><b>loadProjectFromResolvedPath</b> (const std::filesystem::path &amp;file, std::function&lt; void(<a class="el" href="../../d3/de1/structuapmd__app_1_1AppModel_1_1ProjectResult.html">ProjectResult</a>)&gt; callback, bool bundleMediaOnSave=false)</td></tr>
+<tr class="separator:a6ccfee24315070e256c54589d39dbca2"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a90c997ddf91861db730934e68565104b" id="r_a90c997ddf91861db730934e68565104b"><td class="memItemLeft" align="right" valign="top"><a id="a90c997ddf91861db730934e68565104b" name="a90c997ddf91861db730934e68565104b"></a>
+uint64_t&#160;</td><td class="memItemRight" valign="bottom"><b>pluginStateRevision</b> () const</td></tr>
+<tr class="separator:a90c997ddf91861db730934e68565104b"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a4de4409b4aaaf83d0ec881f7b0332da6" id="r_a4de4409b4aaaf83d0ec881f7b0332da6"><td class="memItemLeft" align="right" valign="top"><a id="a4de4409b4aaaf83d0ec881f7b0332da6" name="a4de4409b4aaaf83d0ec881f7b0332da6"></a>
 void&#160;</td><td class="memItemRight" valign="bottom"><b>loadProjectFromDocument</b> (<a class="el" href="../../d1/da2/structuapmd_1_1DocumentHandle.html">uapmd::DocumentHandle</a> handle, std::function&lt; void(<a class="el" href="../../d3/de1/structuapmd__app_1_1AppModel_1_1ProjectResult.html">ProjectResult</a>)&gt; callback)</td></tr>
 <tr class="separator:a4de4409b4aaaf83d0ec881f7b0332da6"><td class="memSeparator" colspan="2">&#160;</td></tr>

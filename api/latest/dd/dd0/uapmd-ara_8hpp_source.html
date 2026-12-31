@@ -21,7 +21,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">UAPMD<span id="projectnumber">&#160;0.7.0</span>
+   <div id="projectname">UAPMD<span id="projectnumber">&#160;main</span>
    </div>
   </td>
  </tr>
@@ -298,44 +298,45 @@ $(document).ready(function() { init_codefold(1); });
 <div class="line"><a id="l00196" name="l00196"></a><span class="lineno">  196</span>        <span class="keyword">virtual</span> AraStatus attachPlugin(</div>
 <div class="line"><a id="l00197" name="l00197"></a><span class="lineno">  197</span>            int32_t pluginInstanceId,</div>
 <div class="line"><a id="l00198" name="l00198"></a><span class="lineno">  198</span>            <a class="code hl_class" href="../../da/d01/classuapmd__plugin__hosting_1_1AudioPluginInstanceAPI.html">uapmd_plugin_hosting::AudioPluginInstanceAPI</a>&amp; pluginInstance) = 0;</div>
-<div class="line"><a id="l00199" name="l00199"></a><span class="lineno">  199</span>        <span class="keyword">virtual</span> <span class="keywordtype">void</span> detachPlugin(int32_t pluginInstanceId) = 0;</div>
-<div class="line"><a id="l00200" name="l00200"></a><span class="lineno">  200</span> </div>
-<div class="line"><a id="l00201" name="l00201"></a><span class="lineno">  201</span>        <span class="comment">// Includes AAP-native documents as well as SDK document controllers.</span></div>
-<div class="line"><a id="l00202" name="l00202"></a><span class="lineno">  202</span>        <span class="keyword">virtual</span> <span class="keywordtype">bool</span> hasAraBinding(int32_t pluginInstanceId) <span class="keyword">const</span> = 0;</div>
-<div class="line"><a id="l00203" name="l00203"></a><span class="lineno">  203</span>        <span class="keyword">virtual</span> <span class="keywordtype">void</span> setPluginEditorVisible(int32_t pluginInstanceId, <span class="keywordtype">bool</span> visible) = 0;</div>
-<div class="line"><a id="l00204" name="l00204"></a><span class="lineno">  204</span>        <span class="comment">// SDK handles below are unavailable for AAP-native documents.</span></div>
-<div class="line"><a id="l00205" name="l00205"></a><span class="lineno">  205</span>        <span class="keyword">virtual</span> <span class="keywordtype">bool</span> hasNativeAraBinding(int32_t pluginInstanceId) <span class="keyword">const</span> = 0;</div>
-<div class="line"><a id="l00206" name="l00206"></a><span class="lineno">  206</span>        <span class="keyword">virtual</span> <span class="keyword">const</span> ARA::ARAFactory* nativeAraFactory(int32_t pluginInstanceId) <span class="keyword">const</span> = 0;</div>
-<div class="line"><a id="l00207" name="l00207"></a><span class="lineno">  207</span>        <span class="keyword">virtual</span> <span class="keyword">const</span> ARA::ARAPlugInExtensionInstance* bindNativeAraPlugin(</div>
-<div class="line"><a id="l00208" name="l00208"></a><span class="lineno">  208</span>            int32_t pluginInstanceId,</div>
-<div class="line"><a id="l00209" name="l00209"></a><span class="lineno">  209</span>            ARA::ARADocumentControllerRef documentControllerRef,</div>
-<div class="line"><a id="l00210" name="l00210"></a><span class="lineno">  210</span>            ARA::ARAPlugInInstanceRoleFlags knownRoles,</div>
-<div class="line"><a id="l00211" name="l00211"></a><span class="lineno">  211</span>            ARA::ARAPlugInInstanceRoleFlags assignedRoles) = 0;</div>
-<div class="line"><a id="l00212" name="l00212"></a><span class="lineno">  212</span>        <span class="keyword">virtual</span> AraRequestId requestAnalysis(</div>
-<div class="line"><a id="l00213" name="l00213"></a><span class="lineno">  213</span>            int32_t pluginInstanceId,</div>
-<div class="line"><a id="l00214" name="l00214"></a><span class="lineno">  214</span>            <a class="code hl_struct" href="../../d2/dde/structuapmd_1_1ara_1_1AraAnalysisRequest.html">AraAnalysisRequest</a> request,</div>
-<div class="line"><a id="l00215" name="l00215"></a><span class="lineno">  215</span>            AraAnalysisCallback callback) = 0;</div>
-<div class="line"><a id="l00216" name="l00216"></a><span class="lineno">  216</span> </div>
-<div class="line"><a id="l00217" name="l00217"></a><span class="lineno">  217</span>        <span class="comment">// Reads content a plug-in exposes for one object.</span></div>
-<div class="line"><a id="l00218" name="l00218"></a><span class="lineno">  218</span>        <span class="comment">//</span></div>
-<div class="line"><a id="l00219" name="l00219"></a><span class="lineno">  219</span>        <span class="comment">// Pull, not push: the app learns that something changed from the</span></div>
-<div class="line"><a id="l00220" name="l00220"></a><span class="lineno">  220</span>        <span class="comment">// document and analysis notifications, then reads only when it wants</span></div>
-<div class="line"><a id="l00221" name="l00221"></a><span class="lineno">  221</span>        <span class="comment">// the content. Returns nothing when the plug-in does not offer this</span></div>
-<div class="line"><a id="l00222" name="l00222"></a><span class="lineno">  222</span>        <span class="comment">// content for this object, which a completed analysis does not</span></div>
-<div class="line"><a id="l00223" name="l00223"></a><span class="lineno">  223</span>        <span class="comment">// guarantee -- a plug-in may reject or fail a request, so availability</span></div>
-<div class="line"><a id="l00224" name="l00224"></a><span class="lineno">  224</span>        <span class="comment">// is checked at read time rather than inferred from completion.</span></div>
-<div class="line"><a id="l00225" name="l00225"></a><span class="lineno">  225</span>        <span class="keyword">virtual</span> std::optional&lt;AraContentEvents&gt; readContent(</div>
-<div class="line"><a id="l00226" name="l00226"></a><span class="lineno">  226</span>            int32_t pluginInstanceId,</div>
-<div class="line"><a id="l00227" name="l00227"></a><span class="lineno">  227</span>            AraContentScope scope,</div>
-<div class="line"><a id="l00228" name="l00228"></a><span class="lineno">  228</span>            <span class="keyword">const</span> ProjectObjectId&amp; objectId,</div>
-<div class="line"><a id="l00229" name="l00229"></a><span class="lineno">  229</span>            AraContentKind kind) = 0;</div>
-<div class="line"><a id="l00230" name="l00230"></a><span class="lineno">  230</span>        <span class="keyword">virtual</span> <span class="keywordtype">void</span> cancelAnalysis(int32_t pluginInstanceId, AraRequestId requestId) = 0;</div>
-<div class="line"><a id="l00231" name="l00231"></a><span class="lineno">  231</span>    };</div>
+<div class="line"><a id="l00199" name="l00199"></a><span class="lineno">  199</span>        <span class="keyword">virtual</span> <span class="keywordtype">void</span> detachPlugin(int32_t pluginInstanceId, <span class="keywordtype">bool</span> keepArchive = <span class="keyword">false</span>) = 0;</div>
+<div class="line"><a id="l00200" name="l00200"></a><span class="lineno">  200</span>        <span class="keyword">virtual</span> std::string preparePluginReload(int32_t pluginInstanceId) = 0;</div>
+<div class="line"><a id="l00201" name="l00201"></a><span class="lineno">  201</span> </div>
+<div class="line"><a id="l00202" name="l00202"></a><span class="lineno">  202</span>        <span class="comment">// Includes AAP-native documents as well as SDK document controllers.</span></div>
+<div class="line"><a id="l00203" name="l00203"></a><span class="lineno">  203</span>        <span class="keyword">virtual</span> <span class="keywordtype">bool</span> hasAraBinding(int32_t pluginInstanceId) <span class="keyword">const</span> = 0;</div>
+<div class="line"><a id="l00204" name="l00204"></a><span class="lineno">  204</span>        <span class="keyword">virtual</span> <span class="keywordtype">void</span> setPluginEditorVisible(int32_t pluginInstanceId, <span class="keywordtype">bool</span> visible) = 0;</div>
+<div class="line"><a id="l00205" name="l00205"></a><span class="lineno">  205</span>        <span class="comment">// SDK handles below are unavailable for AAP-native documents.</span></div>
+<div class="line"><a id="l00206" name="l00206"></a><span class="lineno">  206</span>        <span class="keyword">virtual</span> <span class="keywordtype">bool</span> hasNativeAraBinding(int32_t pluginInstanceId) <span class="keyword">const</span> = 0;</div>
+<div class="line"><a id="l00207" name="l00207"></a><span class="lineno">  207</span>        <span class="keyword">virtual</span> <span class="keyword">const</span> ARA::ARAFactory* nativeAraFactory(int32_t pluginInstanceId) <span class="keyword">const</span> = 0;</div>
+<div class="line"><a id="l00208" name="l00208"></a><span class="lineno">  208</span>        <span class="keyword">virtual</span> <span class="keyword">const</span> ARA::ARAPlugInExtensionInstance* bindNativeAraPlugin(</div>
+<div class="line"><a id="l00209" name="l00209"></a><span class="lineno">  209</span>            int32_t pluginInstanceId,</div>
+<div class="line"><a id="l00210" name="l00210"></a><span class="lineno">  210</span>            ARA::ARADocumentControllerRef documentControllerRef,</div>
+<div class="line"><a id="l00211" name="l00211"></a><span class="lineno">  211</span>            ARA::ARAPlugInInstanceRoleFlags knownRoles,</div>
+<div class="line"><a id="l00212" name="l00212"></a><span class="lineno">  212</span>            ARA::ARAPlugInInstanceRoleFlags assignedRoles) = 0;</div>
+<div class="line"><a id="l00213" name="l00213"></a><span class="lineno">  213</span>        <span class="keyword">virtual</span> AraRequestId requestAnalysis(</div>
+<div class="line"><a id="l00214" name="l00214"></a><span class="lineno">  214</span>            int32_t pluginInstanceId,</div>
+<div class="line"><a id="l00215" name="l00215"></a><span class="lineno">  215</span>            <a class="code hl_struct" href="../../d2/dde/structuapmd_1_1ara_1_1AraAnalysisRequest.html">AraAnalysisRequest</a> request,</div>
+<div class="line"><a id="l00216" name="l00216"></a><span class="lineno">  216</span>            AraAnalysisCallback callback) = 0;</div>
+<div class="line"><a id="l00217" name="l00217"></a><span class="lineno">  217</span> </div>
+<div class="line"><a id="l00218" name="l00218"></a><span class="lineno">  218</span>        <span class="comment">// Reads content a plug-in exposes for one object.</span></div>
+<div class="line"><a id="l00219" name="l00219"></a><span class="lineno">  219</span>        <span class="comment">//</span></div>
+<div class="line"><a id="l00220" name="l00220"></a><span class="lineno">  220</span>        <span class="comment">// Pull, not push: the app learns that something changed from the</span></div>
+<div class="line"><a id="l00221" name="l00221"></a><span class="lineno">  221</span>        <span class="comment">// document and analysis notifications, then reads only when it wants</span></div>
+<div class="line"><a id="l00222" name="l00222"></a><span class="lineno">  222</span>        <span class="comment">// the content. Returns nothing when the plug-in does not offer this</span></div>
+<div class="line"><a id="l00223" name="l00223"></a><span class="lineno">  223</span>        <span class="comment">// content for this object, which a completed analysis does not</span></div>
+<div class="line"><a id="l00224" name="l00224"></a><span class="lineno">  224</span>        <span class="comment">// guarantee -- a plug-in may reject or fail a request, so availability</span></div>
+<div class="line"><a id="l00225" name="l00225"></a><span class="lineno">  225</span>        <span class="comment">// is checked at read time rather than inferred from completion.</span></div>
+<div class="line"><a id="l00226" name="l00226"></a><span class="lineno">  226</span>        <span class="keyword">virtual</span> std::optional&lt;AraContentEvents&gt; readContent(</div>
+<div class="line"><a id="l00227" name="l00227"></a><span class="lineno">  227</span>            int32_t pluginInstanceId,</div>
+<div class="line"><a id="l00228" name="l00228"></a><span class="lineno">  228</span>            AraContentScope scope,</div>
+<div class="line"><a id="l00229" name="l00229"></a><span class="lineno">  229</span>            <span class="keyword">const</span> ProjectObjectId&amp; objectId,</div>
+<div class="line"><a id="l00230" name="l00230"></a><span class="lineno">  230</span>            AraContentKind kind) = 0;</div>
+<div class="line"><a id="l00231" name="l00231"></a><span class="lineno">  231</span>        <span class="keyword">virtual</span> <span class="keywordtype">void</span> cancelAnalysis(int32_t pluginInstanceId, AraRequestId requestId) = 0;</div>
+<div class="line"><a id="l00232" name="l00232"></a><span class="lineno">  232</span>    };</div>
 </div>
-<div class="line"><a id="l00232" name="l00232"></a><span class="lineno">  232</span> </div>
-<div class="line"><a id="l00233" name="l00233"></a><span class="lineno">  233</span>    std::unique_ptr&lt;AraSupport&gt; createAraSupport(<a class="code hl_class" href="../../d1/dee/classuapmd_1_1SequencerEngine.html">SequencerEngine</a>&amp; engine);</div>
-<div class="line"><a id="l00234" name="l00234"></a><span class="lineno">  234</span> </div>
-<div class="line"><a id="l00235" name="l00235"></a><span class="lineno">  235</span>} <span class="comment">// namespace uapmd::ara</span></div>
+<div class="line"><a id="l00233" name="l00233"></a><span class="lineno">  233</span> </div>
+<div class="line"><a id="l00234" name="l00234"></a><span class="lineno">  234</span>    std::unique_ptr&lt;AraSupport&gt; createAraSupport(<a class="code hl_class" href="../../d1/dee/classuapmd_1_1SequencerEngine.html">SequencerEngine</a>&amp; engine);</div>
+<div class="line"><a id="l00235" name="l00235"></a><span class="lineno">  235</span> </div>
+<div class="line"><a id="l00236" name="l00236"></a><span class="lineno">  236</span>} <span class="comment">// namespace uapmd::ara</span></div>
 <div class="ttc" id="aclassremidy_1_1PluginExtensibility_html"><div class="ttname"><a href="../../d9/d46/classremidy_1_1PluginExtensibility.html">remidy::PluginExtensibility</a></div><div class="ttdef"><b>Definition</b> common.hpp:78</div></div>
 <div class="ttc" id="aclassremidy_1_1PluginInstance_html"><div class="ttname"><a href="../../d3/dcc/classremidy_1_1PluginInstance.html">remidy::PluginInstance</a></div><div class="ttdef"><b>Definition</b> plugin-instance.hpp:32</div></div>
 <div class="ttc" id="aclassuapmd_1_1ProjectDocumentEventListener_html"><div class="ttname"><a href="../../df/d29/classuapmd_1_1ProjectDocumentEventListener.html">uapmd::ProjectDocumentEventListener</a></div><div class="ttdef"><b>Definition</b> ProjectDocumentEvents.hpp:230</div></div>

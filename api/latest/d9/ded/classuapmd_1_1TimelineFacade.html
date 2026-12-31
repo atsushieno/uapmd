@@ -21,7 +21,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">UAPMD<span id="projectnumber">&#160;0.7.0</span>
+   <div id="projectname">UAPMD<span id="projectnumber">&#160;main</span>
    </div>
   </td>
  </tr>
@@ -106,6 +106,9 @@ using&#160;</td><td class="memItemRight" valign="bottom"><b>TrackFragmentCallbac
 <tr class="memitem:a306054073e19b5170bbffc45a12c3454" id="r_a306054073e19b5170bbffc45a12c3454"><td class="memItemLeft" align="right" valign="top"><a id="a306054073e19b5170bbffc45a12c3454" name="a306054073e19b5170bbffc45a12c3454"></a>
 using&#160;</td><td class="memItemRight" valign="bottom"><b>TrackAttachCallback</b> = std::function&lt; void(int32_t trackIndex, std::string error)&gt;</td></tr>
 <tr class="separator:a306054073e19b5170bbffc45a12c3454"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a49abcc38689321fd63b6f3ad17fc4580" id="r_a49abcc38689321fd63b6f3ad17fc4580"><td class="memItemLeft" align="right" valign="top"><a id="a49abcc38689321fd63b6f3ad17fc4580" name="a49abcc38689321fd63b6f3ad17fc4580"></a>
+using&#160;</td><td class="memItemRight" valign="bottom"><b>ProjectAudioSavePath</b> = uapmd::ProjectAudioSavePath</td></tr>
+<tr class="separator:a49abcc38689321fd63b6f3ad17fc4580"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a2a7b697f13da1ab24a35430f30f89a3b" id="r_a2a7b697f13da1ab24a35430f30f89a3b"><td class="memItemLeft" align="right" valign="top"><a id="a2a7b697f13da1ab24a35430f30f89a3b" name="a2a7b697f13da1ab24a35430f30f89a3b"></a>
 using&#160;</td><td class="memItemRight" valign="bottom"><b>ProjectSaveCallback</b> = std::function&lt; void(<a class="el" href="../../d8/de9/structuapmd_1_1TimelineFacade_1_1ProjectResult.html">ProjectResult</a>)&gt;</td></tr>
 <tr class="separator:a2a7b697f13da1ab24a35430f30f89a3b"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -211,6 +214,9 @@ virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>removePluginI
 <tr class="memitem:aa39a68dad87fdf06ec9352519ec626dc" id="r_aa39a68dad87fdf06ec9352519ec626dc"><td class="memItemLeft" align="right" valign="top"><a id="aa39a68dad87fdf06ec9352519ec626dc" name="aa39a68dad87fdf06ec9352519ec626dc"></a>
 virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>hasPendingPluginMutations</b> () const =0</td></tr>
 <tr class="separator:aa39a68dad87fdf06ec9352519ec626dc"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a743b075d1c242a6eec15c6e69d2b350f" id="r_a743b075d1c242a6eec15c6e69d2b350f"><td class="memItemLeft" align="right" valign="top"><a id="a743b075d1c242a6eec15c6e69d2b350f" name="a743b075d1c242a6eec15c6e69d2b350f"></a>
+virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>hasActiveProjectIO</b> () const =0</td></tr>
+<tr class="separator:a743b075d1c242a6eec15c6e69d2b350f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a3e46af889a0b695b6f19f40c583afff9" id="r_a3e46af889a0b695b6f19f40c583afff9"><td class="memItemLeft" align="right" valign="top"><a id="a3e46af889a0b695b6f19f40c583afff9" name="a3e46af889a0b695b6f19f40c583afff9"></a>
 virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>appendMidiEventsToClip</b> (int32_t trackIndex, int32_t clipId, std::vector&lt; uapmd_ump_t &gt; words, std::vector&lt; uint64_t &gt; ticks)=0</td></tr>
 <tr class="separator:a3e46af889a0b695b6f19f40c583afff9"><td class="memSeparator" colspan="2">&#160;</td></tr>

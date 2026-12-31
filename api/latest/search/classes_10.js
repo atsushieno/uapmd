@@ -23,7 +23,8 @@ var searchData=
   ['trackoutputroutingtarget_20',['TrackOutputRoutingTarget',['../d9/df2/structuapmd__graph_1_1TrackOutputRoutingTarget.html',1,'uapmd_graph']]],
   ['trackpluginoutputevent_21',['TrackPluginOutputEvent',['../db/d15/structuapmd_1_1TrackPluginOutputEvent.html',1,'uapmd']]],
   ['trackproperties_22',['TrackProperties',['../da/d91/structuapmd_1_1TrackProperties.html',1,'uapmd']]],
-  ['trackresult_23',['TrackResult',['../d5/d7c/structuapmd__app_1_1AppModel_1_1MidiTracksImportResult_1_1TrackResult.html',1,'uapmd_app::AppModel::MidiTracksImportResult']]],
-  ['transportcontroller_24',['TransportController',['../dd/d39/classuapmd__app_1_1TransportController.html',1,'uapmd_app']]],
-  ['typedumpinputdispatcher_25',['TypedUmpInputDispatcher',['../d8/d29/classremidy_1_1TypedUmpInputDispatcher.html',1,'remidy']]]
+  ['trackpropertiesserialization_23',['TrackPropertiesSerialization',['../db/d49/classuapmd_1_1sequencer__detail_1_1TrackPropertiesSerialization.html',1,'uapmd::sequencer_detail']]],
+  ['trackresult_24',['TrackResult',['../d5/d7c/structuapmd__app_1_1AppModel_1_1MidiTracksImportResult_1_1TrackResult.html',1,'uapmd_app::AppModel::MidiTracksImportResult']]],
+  ['transportcontroller_25',['TransportController',['../dd/d39/classuapmd__app_1_1TransportController.html',1,'uapmd_app']]],
+  ['typedumpinputdispatcher_26',['TypedUmpInputDispatcher',['../d8/d29/classremidy_1_1TypedUmpInputDispatcher.html',1,'remidy']]]
 ];

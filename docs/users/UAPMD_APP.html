@@ -115,6 +115,11 @@ a plugin fails on a worker -- the button reads
 <code>Audio Engine: Restart</code>. Its tooltip says what to change in
 <a href="#settings">Settings</a> (fewer workers, a larger buffer, or
 <code>Serial</code>); click it to restart.</p>
+<p>The arrow beside the engine switch opens <strong>Reload all
+plugins</strong>. This briefly releases the audio device and recreates
+the project's plugins while preserving unsaved edits and undo/redo
+history. On Android, use it to recover from a stopped plugin
+service.</p>
 <h3 id="system">System</h3>
 <p><img src="../images/uapmd-app-guide-command-menu.png"
 alt="The System menu" /></p>
@@ -128,7 +133,7 @@ anywhere outside a text field: <code>Ctrl+Z</code> / <code>Cmd+Z</code>
 to undo, <code>Ctrl+Shift+Z</code> / <code>Cmd+Shift+Z</code> or
 <code>Ctrl+Y</code> to redo.</li>
 <li><strong>Device Settings</strong>, <strong>UAPMD Addins</strong>,
-<strong>Scripting</strong>, and <strong>MCP Settings</strong> -- toggles
+<strong>Scripting</strong>, and <strong>App Settings</strong> -- toggles
 for the four floating panels described later in this document. A check
 mark shows which of them are open.</li>
 <li><strong>Application commands contributed by addins</strong>, below
@@ -678,8 +683,8 @@ state after prompting about unsaved changes.</p>
 <p><img src="../images/uapmd-app-guide-render-to-file.png"
 alt="The Render To File window" /></p>
 <p><strong>Render To File</strong> renders the timeline to a WAV file
-using offline processing -- faster than real time, and independent of
-the audio device.</p>
+independently of the audio device. It runs as fast as possible unless a
+plug-in being rendered requires realtime processing.</p>
 <ul>
 <li><strong>Output</strong> is the target path; <code>Browse...</code>
 opens a file dialog.</li>
@@ -794,6 +799,10 @@ script documents the API:</p>
 <code>setParameterValue</code>, <code>showUI</code></td>
 </tr>
 <tr class="odd">
+<td><code>uapmd.audio.*</code></td>
+<td>Audio engine on/off and plugin reload</td>
+</tr>
+<tr class="even">
 <td><code>uapmd.sequencer.*</code></td>
 <td>Audio engine, MIDI, and transport</td>
 </tr>
@@ -802,6 +811,17 @@ script documents the API:</p>
 <p>There is also an object-oriented wrapper
 (<code>PluginScanTool</code>, <code>sequencer</code>) imported from
 <code>remidy-bridge</code>; both styles work.</p>
+<p><code>uapmd.instance(instanceId).requiresRealTimeProcessing()</code>
+returns the loaded plugin's current realtime requirement, or
+<code>null</code> when the instance is missing. The
+<code>remidy-bridge</code> plugin wrapper has the same method. Audio
+Units always return <code>false</code>.</p>
+<p><code>uapmd.audio.reloadAllPlugins()</code> recreates the current
+project's plugins under their existing instance IDs and preserves
+unsaved edits and undo/redo history. It returns a mutation job. Poll
+<code>uapmd.mutations.getJob(jobId)</code> for its final state and any
+error. The <code>remidy-bridge</code> equivalent is
+<code>sequencer.reloadAllPlugins()</code>.</p>
 <p>Track listings from <code>uapmd.sequencer.getTrackInfos()</code>
 include a <code>properties</code> object with <code>color</code>,
 <code>path</code>, and <code>order</code>. Use the stable
@@ -824,9 +844,9 @@ provides the same methods. Master-track IDs are supported; the master
 track remains pinned first regardless of its path and order.</p>
 <h3 id="mcp">MCP</h3>
 <p><img src="../images/uapmd-app-guide-mcp-settings.png"
-alt="MCP Settings" /></p>
-<p><code>System</code> -&gt; <code>MCP Settings</code> exposes the app
-as an MCP server, so an agent can inspect and edit the project.</p>
+alt="MCP connection controls" /></p>
+<p>Open <strong>System → App Settings</strong> to configure MCP access
+for agents that inspect and edit the project.</p>
 <ul>
 <li><strong>Server</strong> mode listens on a port on
 <code>127.0.0.1</code> -- desktop only.</li>
@@ -852,6 +872,14 @@ this window.</p>
 <code>end_compound</code>), projects (<code>save_project</code>,
 <code>load_project</code>), presets, freezing, latency compensation
 state, and <code>run_script</code> for the JavaScript API above.</p>
+<p>Call <code>reload_all_plugins</code> with no arguments and poll
+<code>get_mutation_job</code> with the returned <code>jobId</code> to
+see when the reload finishes.</p>
+<p>Call <code>get_plugin_realtime_requirement</code> with
+<code>{"instanceId":123}</code> to read a loaded plugin's current
+requirement. The result contains <code>instanceId</code> and the boolean
+<code>requiresRealTimeProcessing</code>. A missing instance returns a
+tool error.</p>
 <p><code>list_tracks</code> includes each track's
 <code>properties</code>. Call <code>get_track_properties</code> with
 <code>{"trackId":"track_1"}</code>, or <code>set_track_properties</code>

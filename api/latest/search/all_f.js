@@ -25,5 +25,6 @@ var searchData=
   ['stemseparationresult_22',['StemSeparationResult',['../de/db4/structuapmd_1_1import_1_1StemSeparationResult.html',1,'uapmd::import']]],
   ['stemseparator_23',['StemSeparator',['../df/dfc/classuapmd_1_1import_1_1StemSeparator.html',1,'uapmd::import']]],
   ['stemseparatormodelfilespec_24',['StemSeparatorModelFileSpec',['../d1/d7f/structuapmd_1_1import_1_1StemSeparatorModelFileSpec.html',1,'uapmd::import']]],
-  ['stemseparatorregistry_25',['StemSeparatorRegistry',['../d7/dd2/classuapmd_1_1import_1_1StemSeparatorRegistry.html',1,'uapmd::import']]]
+  ['stemseparatorregistry_25',['StemSeparatorRegistry',['../d7/dd2/classuapmd_1_1import_1_1StemSeparatorRegistry.html',1,'uapmd::import']]],
+  ['sysex7assembler_26',['Sysex7Assembler',['../df/d9e/classremidy_1_1Sysex7Assembler.html',1,'remidy']]]
 ];

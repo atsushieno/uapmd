@@ -21,7 +21,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">UAPMD<span id="projectnumber">&#160;0.7.0</span>
+   <div id="projectname">UAPMD<span id="projectnumber">&#160;main</span>
    </div>
   </td>
  </tr>
@@ -104,6 +104,9 @@ virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>deletePluginI
 <tr class="memitem:af519ccd9220e2118e28450fbd7803cec" id="r_af519ccd9220e2118e28450fbd7803cec"><td class="memItemLeft" align="right" valign="top"><a id="af519ccd9220e2118e28450fbd7803cec" name="af519ccd9220e2118e28450fbd7803cec"></a>
 virtual <a class="el" href="../../da/d01/classuapmd__plugin__hosting_1_1AudioPluginInstanceAPI.html">AudioPluginInstanceAPI</a> *&#160;</td><td class="memItemRight" valign="bottom"><b>getInstance</b> (int32_t instanceId)=0</td></tr>
 <tr class="separator:af519ccd9220e2118e28450fbd7803cec"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:abb89b8aa276bc339bc0d5d90035f12ff" id="r_abb89b8aa276bc339bc0d5d90035f12ff"><td class="memItemLeft" align="right" valign="top"><a id="abb89b8aa276bc339bc0d5d90035f12ff" name="abb89b8aa276bc339bc0d5d90035f12ff"></a>
+virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>recreatePluginInstance</b> (int32_t instanceId, uint32_t sampleRate, uint32_t bufferSize, std::optional&lt; uint32_t &gt; mainInputChannels, std::optional&lt; uint32_t &gt; mainOutputChannels, bool offlineMode, const std::string &amp;format, const std::string &amp;pluginId, std::function&lt; void(std::string error)&gt; completed)=0</td></tr>
+<tr class="separator:abb89b8aa276bc339bc0d5d90035f12ff"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a94ccf7ee38c671daa2aedad9ddaf42fb" id="r_a94ccf7ee38c671daa2aedad9ddaf42fb"><td class="memItemLeft" align="right" valign="top"><a id="a94ccf7ee38c671daa2aedad9ddaf42fb" name="a94ccf7ee38c671daa2aedad9ddaf42fb"></a>
 virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>addPluginFormat</b> (<a class="el" href="../../d8/d90/classuapmd__plugin__hosting_1_1AudioPluginFormat.html">AudioPluginFormat</a> *format)=0</td></tr>
 <tr class="separator:a94ccf7ee38c671daa2aedad9ddaf42fb"><td class="memSeparator" colspan="2">&#160;</td></tr>

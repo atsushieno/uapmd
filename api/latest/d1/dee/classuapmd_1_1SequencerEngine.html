@@ -21,7 +21,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">UAPMD<span id="projectnumber">&#160;0.7.0</span>
+   <div id="projectname">UAPMD<span id="projectnumber">&#160;main</span>
    </div>
   </td>
  </tr>
@@ -77,6 +77,7 @@ $(function() {
 <a href="#pub-types">Public Types</a> &#124;
 <a href="#pub-methods">Public Member Functions</a> &#124;
 <a href="#pub-static-methods">Static Public Member Functions</a> &#124;
+<a href="#pub-static-attribs">Static Public Attributes</a> &#124;
 <a href="../../dc/dd1/classuapmd_1_1SequencerEngine-members.html">List of all members</a>  </div>
   <div class="headertitle"><div class="title">uapmd::SequencerEngine Class Reference<span class="mlabels"><span class="mlabel">abstract</span></span></div></div>
 </div><!--header-->
@@ -162,6 +163,9 @@ virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>setMasterTrac
 <tr class="memitem:ac4b901c50cf5abfb96e0160e57ce554d" id="r_ac4b901c50cf5abfb96e0160e57ce554d"><td class="memItemLeft" align="right" valign="top"><a id="ac4b901c50cf5abfb96e0160e57ce554d" name="ac4b901c50cf5abfb96e0160e57ce554d"></a>
 virtual size_t&#160;</td><td class="memItemRight" valign="bottom"><b>umpBufferSizeInBytes</b> () const =0</td></tr>
 <tr class="separator:ac4b901c50cf5abfb96e0160e57ce554d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:af8e0b7d8b5072b379802cb4206c68033" id="r_af8e0b7d8b5072b379802cb4206c68033"><td class="memItemLeft" align="right" valign="top"><a id="af8e0b7d8b5072b379802cb4206c68033" name="af8e0b7d8b5072b379802cb4206c68033"></a>
+virtual size_t&#160;</td><td class="memItemRight" valign="bottom"><b>audioBufferSizeInFrames</b> () const =0</td></tr>
+<tr class="separator:af8e0b7d8b5072b379802cb4206c68033"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ac290f09c48c360690d8e631f390c782d" id="r_ac290f09c48c360690d8e631f390c782d"><td class="memItemLeft" align="right" valign="top"><a id="ac290f09c48c360690d8e631f390c782d" name="ac290f09c48c360690d8e631f390c782d"></a>
 virtual uint32_t&#160;</td><td class="memItemRight" valign="bottom"><b>trackLatencyInSamples</b> (uapmd_track_index_t trackIndex)=0</td></tr>
 <tr class="separator:ac290f09c48c360690d8e631f390c782d"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -216,6 +220,18 @@ virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>addPluginToTr
 <tr class="memitem:a2200e1d4976aba42f3b57e0e1bc247f7" id="r_a2200e1d4976aba42f3b57e0e1bc247f7"><td class="memItemLeft" align="right" valign="top"><a id="a2200e1d4976aba42f3b57e0e1bc247f7" name="a2200e1d4976aba42f3b57e0e1bc247f7"></a>
 virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>removePluginInstance</b> (int32_t instanceId)=0</td></tr>
 <tr class="separator:a2200e1d4976aba42f3b57e0e1bc247f7"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a9c0e9e73e86f2953833680d0e6ab10b2" id="r_a9c0e9e73e86f2953833680d0e6ab10b2"><td class="memItemLeft" align="right" valign="top"><a id="a9c0e9e73e86f2953833680d0e6ab10b2" name="a9c0e9e73e86f2953833680d0e6ab10b2"></a>
+virtual std::string&#160;</td><td class="memItemRight" valign="bottom"><b>pluginReloadBlocker</b> () const =0</td></tr>
+<tr class="separator:a9c0e9e73e86f2953833680d0e6ab10b2"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a1815cf352978f5c13e4c6d4670089e34" id="r_a1815cf352978f5c13e4c6d4670089e34"><td class="memItemLeft" align="right" valign="top"><a id="a1815cf352978f5c13e4c6d4670089e34" name="a1815cf352978f5c13e4c6d4670089e34"></a>
+virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>reloadAllPlugins</b> (std::function&lt; void(int32_t)&gt; beforeRelease, std::function&lt; void(std::string)&gt; completed)=0</td></tr>
+<tr class="separator:a1815cf352978f5c13e4c6d4670089e34"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a22b0c4cbf3f9465d79faa889b9ca0a1d" id="r_a22b0c4cbf3f9465d79faa889b9ca0a1d"><td class="memItemLeft" align="right" valign="top"><a id="a22b0c4cbf3f9465d79faa889b9ca0a1d" name="a22b0c4cbf3f9465d79faa889b9ca0a1d"></a>
+virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>isReloadingPlugins</b> () const =0</td></tr>
+<tr class="separator:a22b0c4cbf3f9465d79faa889b9ca0a1d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a7c7d90a877a4730be8e363b019f5a18f" id="r_a7c7d90a877a4730be8e363b019f5a18f"><td class="memItemLeft" align="right" valign="top"><a id="a7c7d90a877a4730be8e363b019f5a18f" name="a7c7d90a877a4730be8e363b019f5a18f"></a>
+virtual const std::vector&lt; uint8_t &gt; *&#160;</td><td class="memItemRight" valign="bottom"><b>unloadedPluginState</b> (int32_t instanceId) const =0</td></tr>
+<tr class="separator:a7c7d90a877a4730be8e363b019f5a18f"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:ae0bfdf385ca57b5e287a5c26ec2e60b8" id="r_ae0bfdf385ca57b5e287a5c26ec2e60b8"><td class="memItemLeft" align="right" valign="top"><a id="ae0bfdf385ca57b5e287a5c26ec2e60b8" name="ae0bfdf385ca57b5e287a5c26ec2e60b8"></a>
 virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>removeTrack</b> (uapmd_track_index_t trackIndex)=0</td></tr>
 <tr class="separator:ae0bfdf385ca57b5e287a5c26ec2e60b8"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -381,6 +397,12 @@ virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>sendPitchBend
 <tr class="memitem:af1e2601f8a2bc9ab93e1af24bcb0c508" id="r_af1e2601f8a2bc9ab93e1af24bcb0c508"><td class="memItemLeft" align="right" valign="top"><a id="af1e2601f8a2bc9ab93e1af24bcb0c508" name="af1e2601f8a2bc9ab93e1af24bcb0c508"></a>
 virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>sendChannelPressure</b> (int32_t instanceId, float pressure)=0</td></tr>
 <tr class="separator:af1e2601f8a2bc9ab93e1af24bcb0c508"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a3dca2fd09d10152273ae154a0616e442" id="r_a3dca2fd09d10152273ae154a0616e442"><td class="memItemLeft" align="right" valign="top"><a id="a3dca2fd09d10152273ae154a0616e442" name="a3dca2fd09d10152273ae154a0616e442"></a>
+virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>sendPerNotePitchBend</b> (int32_t instanceId, int32_t note, float normalizedValue)=0</td></tr>
+<tr class="separator:a3dca2fd09d10152273ae154a0616e442"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:a75435997813ae911b3d2c227e6610e12" id="r_a75435997813ae911b3d2c227e6610e12"><td class="memItemLeft" align="right" valign="top"><a id="a75435997813ae911b3d2c227e6610e12" name="a75435997813ae911b3d2c227e6610e12"></a>
+virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>sendPolyPressure</b> (int32_t instanceId, int32_t note, float pressure)=0</td></tr>
+<tr class="separator:a75435997813ae911b3d2c227e6610e12"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a22f5ab4dd0b57d3695b18acab3a0fd1f" id="r_a22f5ab4dd0b57d3695b18acab3a0fd1f"><td class="memItemLeft" align="right" valign="top"><a id="a22f5ab4dd0b57d3695b18acab3a0fd1f" name="a22f5ab4dd0b57d3695b18acab3a0fd1f"></a>
 virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>setParameterValue</b> (int32_t instanceId, int32_t index, double value)=0</td></tr>
 <tr class="separator:a22f5ab4dd0b57d3695b18acab3a0fd1f"><td class="memSeparator" colspan="2">&#160;</td></tr>
@@ -411,6 +433,12 @@ static std::unique_ptr&lt; <a class="el" href="../../d1/dee/classuapmd_1_1Sequen
 <tr class="memitem:a47b354654d44066790ff1f3b941876db" id="r_a47b354654d44066790ff1f3b941876db"><td class="memItemLeft" align="right" valign="top"><a id="a47b354654d44066790ff1f3b941876db" name="a47b354654d44066790ff1f3b941876db"></a>
 static std::unique_ptr&lt; <a class="el" href="../../d1/dee/classuapmd_1_1SequencerEngine.html">SequencerEngine</a> &gt;&#160;</td><td class="memItemRight" valign="bottom"><b>createWithPluginHost</b> (int32_t sampleRate, size_t audioBufferSizeInFrames, size_t umpBufferSizeInInts, std::unique_ptr&lt; <a class="el" href="../../dc/dd3/classuapmd__plugin__hosting_1_1AudioPluginHostingAPI.html">uapmd_plugin_hosting::AudioPluginHostingAPI</a> &gt; pluginHost, ProjectHistoryFactory historyFactory={})</td></tr>
 <tr class="separator:a47b354654d44066790ff1f3b941876db"><td class="memSeparator" colspan="2">&#160;</td></tr>
+</table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 class="groupheader"><a id="pub-static-attribs" name="pub-static-attribs"></a>
+Static Public Attributes</h2></td></tr>
+<tr class="memitem:a5719729af0cb851680842842d997abc0" id="r_a5719729af0cb851680842842d997abc0"><td class="memItemLeft" align="right" valign="top"><a id="a5719729af0cb851680842842d997abc0" name="a5719729af0cb851680842842d997abc0"></a>
+static constexpr uapmd_status_t&#160;</td><td class="memItemRight" valign="bottom"><b>kProcessAudioRetry</b> = std::numeric_limits&lt;uapmd_status_t&gt;::min()</td></tr>
+<tr class="separator:a5719729af0cb851680842842d997abc0"><td class="memSeparator" colspan="2">&#160;</td></tr>
 </table>
 <hr/>The documentation for this class was generated from the following file:<ul>
 <li>source/uapmd-engine/include/uapmd-engine/detail/sequencer/<a class="el" href="../../d5/d96/SequencerEngine_8hpp_source.html">SequencerEngine.hpp</a></li>

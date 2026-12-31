@@ -21,7 +21,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">UAPMD<span id="projectnumber">&#160;0.7.0</span>
+   <div id="projectname">UAPMD<span id="projectnumber">&#160;main</span>
    </div>
   </td>
  </tr>
@@ -91,9 +91,12 @@ virtual const <a class="el" href="../../d0/d66/classuapmd_1_1ara_1_1AraSession.h
 <tr class="memitem:ac50f54c57e52d523f9129a9696c1fea2" id="r_ac50f54c57e52d523f9129a9696c1fea2"><td class="memItemLeft" align="right" valign="top"><a id="ac50f54c57e52d523f9129a9696c1fea2" name="ac50f54c57e52d523f9129a9696c1fea2"></a>
 virtual AraStatus&#160;</td><td class="memItemRight" valign="bottom"><b>attachPlugin</b> (int32_t pluginInstanceId, <a class="el" href="../../da/d01/classuapmd__plugin__hosting_1_1AudioPluginInstanceAPI.html">uapmd_plugin_hosting::AudioPluginInstanceAPI</a> &amp;pluginInstance)=0</td></tr>
 <tr class="separator:ac50f54c57e52d523f9129a9696c1fea2"><td class="memSeparator" colspan="2">&#160;</td></tr>
-<tr class="memitem:ac8c4bb751fb665b7e5d5adad4c26ac1d" id="r_ac8c4bb751fb665b7e5d5adad4c26ac1d"><td class="memItemLeft" align="right" valign="top"><a id="ac8c4bb751fb665b7e5d5adad4c26ac1d" name="ac8c4bb751fb665b7e5d5adad4c26ac1d"></a>
-virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>detachPlugin</b> (int32_t pluginInstanceId)=0</td></tr>
-<tr class="separator:ac8c4bb751fb665b7e5d5adad4c26ac1d"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:ab445986d453cabdc881d5566c95817f8" id="r_ab445986d453cabdc881d5566c95817f8"><td class="memItemLeft" align="right" valign="top"><a id="ab445986d453cabdc881d5566c95817f8" name="ab445986d453cabdc881d5566c95817f8"></a>
+virtual void&#160;</td><td class="memItemRight" valign="bottom"><b>detachPlugin</b> (int32_t pluginInstanceId, bool keepArchive=false)=0</td></tr>
+<tr class="separator:ab445986d453cabdc881d5566c95817f8"><td class="memSeparator" colspan="2">&#160;</td></tr>
+<tr class="memitem:add7fcc582875f173e466a5f8c0ab814d" id="r_add7fcc582875f173e466a5f8c0ab814d"><td class="memItemLeft" align="right" valign="top"><a id="add7fcc582875f173e466a5f8c0ab814d" name="add7fcc582875f173e466a5f8c0ab814d"></a>
+virtual std::string&#160;</td><td class="memItemRight" valign="bottom"><b>preparePluginReload</b> (int32_t pluginInstanceId)=0</td></tr>
+<tr class="separator:add7fcc582875f173e466a5f8c0ab814d"><td class="memSeparator" colspan="2">&#160;</td></tr>
 <tr class="memitem:a0e56fe8070ecfa2085e297f9cfd970b3" id="r_a0e56fe8070ecfa2085e297f9cfd970b3"><td class="memItemLeft" align="right" valign="top"><a id="a0e56fe8070ecfa2085e297f9cfd970b3" name="a0e56fe8070ecfa2085e297f9cfd970b3"></a>
 virtual bool&#160;</td><td class="memItemRight" valign="bottom"><b>hasAraBinding</b> (int32_t pluginInstanceId) const =0</td></tr>
 <tr class="separator:a0e56fe8070ecfa2085e297f9cfd970b3"><td class="memSeparator" colspan="2">&#160;</td></tr>
