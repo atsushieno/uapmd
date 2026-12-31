@@ -21,7 +21,7 @@ namespace {
 
 struct PendingPick {
     IDocumentProvider::PickCallback callback;
-    bool allow_multiple;
+    std::vector<DocumentHandle> documents;
 };
 
 std::mutex g_pick_mutex;
@@ -50,35 +50,39 @@ std::map<int, PendingFolderPick> g_pending_folder_picks;
 
 extern "C" {
 
-// Called by JS when the user picks a file.
+// Called by JS once per picked file; the pick completes when `remaining` is zero.
 // The file has already been written to MEMFS at `vfsPath`.
 EMSCRIPTEN_KEEPALIVE void uapmd_file_picked(int callbackId,
                                              const char* vfsPath,
                                              const char* displayName,
-                                             const char* mimeType)
+                                             const char* mimeType,
+                                             int remaining)
 {
     PendingPick pick;
     {
         std::lock_guard lock(g_pick_mutex);
         auto it = g_pending_picks.find(callbackId);
         if (it == g_pending_picks.end()) return;
+
+        DocumentHandle h;
+        h.id = vfsPath;
+        h.display_name = displayName ? displayName : "";
+        h.mime_type = mimeType ? mimeType : "";
+        it->second.documents.push_back(std::move(h));
+        if (remaining > 0) return;
+
         pick = std::move(it->second);
         g_pending_picks.erase(it);
     }
-
-    DocumentHandle h;
-    h.id = vfsPath;
-    h.display_name = displayName ? displayName : "";
-    h.mime_type = mimeType ? mimeType : "";
 
     DocumentPickResult result;
     result.success = true;
-    result.handles.push_back(std::move(h));
+    result.handles = std::move(pick.documents);
     pick.callback(std::move(result));
 }
 
-// Called by JS when the user cancels the picker.
-EMSCRIPTEN_KEEPALIVE void uapmd_file_pick_cancelled(int callbackId)
+// Called by JS when a pick yields no files. An empty `error` means the user cancelled.
+EMSCRIPTEN_KEEPALIVE void uapmd_file_pick_cancelled(int callbackId, const char* error)
 {
     PendingPick pick;
     {
@@ -88,8 +92,12 @@ EMSCRIPTEN_KEEPALIVE void uapmd_file_pick_cancelled(int callbackId)
         pick = std::move(it->second);
         g_pending_picks.erase(it);
     }
+
+    DocumentPickResult result;
+    result.error = error ? error : "";
     // Cancelled → success, empty handles
-    pick.callback({true, {}, {}});
+    result.success = result.error.empty();
+    pick.callback(std::move(result));
 }
 
 // Called by JS once per file found inside the chosen folder. The file is already
@@ -148,7 +156,7 @@ public:
         int id = g_next_id.fetch_add(1);
         {
             std::lock_guard lock(g_pick_mutex);
-            g_pending_picks[id] = {std::move(callback), allowMultiple};
+            g_pending_picks[id] = {std::move(callback), {}};
         }
 
         // Build the accept string from MIME types and extensions
@@ -165,7 +173,7 @@ public:
             }
         }
 
-        // Create a hidden <input type=file>, trigger it, and write the chosen
+        // Create a hidden <input type=file>, trigger it, and write every chosen
         // file into MEMFS before calling back into C++.
         EM_ASM({
             var callbackId  = $0;
@@ -182,37 +190,70 @@ public:
 
             var cancelled = true;
 
+            function removeInput() {
+                if (input.parentNode) document.body.removeChild(input);
+            }
+
+            function finishWithoutFiles(error) {
+                var errorBuf = allocateUTF8(error);
+                Module.ccall('uapmd_file_pick_cancelled', null, ['number', 'number'],
+                             [callbackId, errorBuf]);
+                _free(errorBuf);
+                removeInput();
+            }
+
             input.addEventListener('change', function(e) {
                 cancelled = false;
                 var files = e.target.files;
-                if (!files || files.length === 0) {
-                    Module.ccall('uapmd_file_pick_cancelled', null, ['number'], [callbackId]);
-                    document.body.removeChild(input);
-                    return;
+                if (!files || files.length === 0) { finishWithoutFiles(''); return; }
+
+                var staged = [];
+
+                // One unreadable file fails the whole pick, so nothing goes missing unnoticed.
+                function fail(file, reason) {
+                    for (var i = 0; i < staged.length; i++)
+                        try { FS.unlink(staged[i].path); } catch (err) { }
+                    console.error('[uapmd] Could not read ' + file.name + ': ' + reason);
+                    finishWithoutFiles('could not read ' + file.name);
                 }
 
-                // For simplicity, handle the first file and fire the callback.
-                // Multiple-file support would loop here and collect all handles
-                // before invoking the callback once.
-                var file = files[0];
-                var reader = new FileReader();
-                reader.onload = function(re) {
-                    var data = new Uint8Array(re.target.result);
-                    var vfsPath = prefix + file.name;
-                    FS.writeFile(vfsPath, data);
+                function deliver() {
+                    for (var i = 0; i < staged.length; i++) {
+                        var pathBuf = allocateUTF8(staged[i].path);
+                        var nameBuf = allocateUTF8(staged[i].file.name);
+                        var mimeBuf = allocateUTF8(staged[i].file.type || '');
+                        Module.ccall('uapmd_file_picked', null,
+                            ['number', 'number', 'number', 'number', 'number'],
+                            [callbackId, pathBuf, nameBuf, mimeBuf, staged.length - 1 - i]);
+                        _free(pathBuf);
+                        _free(nameBuf);
+                        _free(mimeBuf);
+                    }
+                    removeInput();
+                }
 
-                    var vfsPathBuf  = allocateUTF8(vfsPath);
-                    var nameBuf     = allocateUTF8(file.name);
-                    var mimeBuf     = allocateUTF8(file.type || '');
-                    Module.ccall('uapmd_file_picked', null,
-                        ['number', 'number', 'number', 'number'],
-                        [callbackId, vfsPathBuf, nameBuf, mimeBuf]);
-                    _free(vfsPathBuf);
-                    _free(nameBuf);
-                    _free(mimeBuf);
-                    document.body.removeChild(input);
-                };
-                reader.readAsArrayBuffer(file);
+                // One file at a time, so that only one is held as an ArrayBuffer.
+                function readNext() {
+                    var index = staged.length;
+                    if (index >= files.length) { deliver(); return; }
+                    var file = files[index];
+                    var reader = new FileReader();
+                    reader.onload = function(re) {
+                        // The index keeps files of the same name apart.
+                        var vfsPath = prefix + (index > 0 ? index + '_' : '') + file.name;
+                        try {
+                            FS.writeFile(vfsPath, new Uint8Array(re.target.result));
+                        } catch (err) {
+                            fail(file, err);
+                            return;
+                        }
+                        staged.push({path: vfsPath, file: file});
+                        readNext();
+                    };
+                    reader.onerror = function() { fail(file, reader.error); };
+                    reader.readAsArrayBuffer(file);
+                }
+                readNext();
             });
 
             // A dismissed dialog fires 'cancel'; the focus signal below is the old
@@ -220,8 +261,7 @@ public:
             function cancelPick() {
                 if (!cancelled) return;
                 cancelled = false;
-                Module.ccall('uapmd_file_pick_cancelled', null, ['number'], [callbackId]);
-                if (input.parentNode) document.body.removeChild(input);
+                finishWithoutFiles('');
             }
             if ('oncancel' in input)
                 input.addEventListener('cancel', cancelPick);

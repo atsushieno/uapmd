@@ -164,7 +164,7 @@ namespace uapmd_app {
             [this, destination](uapmd::DocumentPickResult picked) {
                 if (!picked.success) {
                     pick_in_flight_ = false;
-                    report("Could not open the file picker: " + picked.error, true);
+                    report("Could not pick files: " + picked.error, true);
                     return;
                 }
                 if (picked.handles.empty()) {
@@ -338,9 +338,15 @@ namespace uapmd_app {
             ImGui::SetTooltip(foldersArePlaces
                     ? "Choose a folder of effects. It stays where it is and is read\n"
                       "where it sits."
+#if defined(__EMSCRIPTEN__)
+                    : "Choose a folder of effects. A browser hands over a folder's files\n"
+                      "only once, so they are copied in. To pick up effects you add to\n"
+                      "the folder later, import it again."
+#else
                     : "Choose a folder of effects. This platform hands over a folder's\n"
                       "files rather than the folder itself, so the folder is remembered\n"
                       "and re-read: effects you add to it later still turn up."
+#endif
 #if defined(__ANDROID__)
                       "\n\nAndroid refuses to hand over Download, Android/data, or the\n"
                       "whole of internal storage. Keep effects in a folder of their own,\n"
