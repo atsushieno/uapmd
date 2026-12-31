@@ -169,6 +169,8 @@ namespace uapmd_jsfx {
         // an exact path that the list has hidden as a duplicate.
         JsfxDuplicateListing duplicateListing() const;
         void duplicateListing(JsfxDuplicateListing value);
+        // Reads the saved settings again, for when their storage becomes available after construction.
+        void loadSettings();
     };
 
 }

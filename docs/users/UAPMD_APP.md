@@ -421,7 +421,7 @@ manages where they come from:
 - **Copy effects in** -- `Copy in files or a .zip...` copies effect files into the app's own
   content folder, optionally under a name given in `Copy into`.
 - **Where effects are looked for** -- register folders to search, `Re-read registered folders`,
-  and `Also look in this platform's usual locations`. Each listed folder has a `Remove` button.
+  and, on desktop, `Also look in this platform's usual locations`. Each listed folder has a `Remove` button.
 
 - **Plugin list** -> **Duplicate scripts** -- `Prefer latest version` collapses copies whose paths
   differ only by a semantic-version directory, `Hide exact copies only`, or `Show every script`.

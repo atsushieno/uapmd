@@ -38,7 +38,8 @@ namespace uapmd_jsfx {
                 std::ifstream stream{file};
                 std::string text{std::istreambuf_iterator<char>(stream),
                                  std::istreambuf_iterator<char>()};
-                auto root = choc::json::parse(text).getView();
+                auto parsed = choc::json::parse(text);
+                auto root = parsed.getView();
                 if (root.isObject() && root.hasObjectMember("duplicateListing") &&
                     root["duplicateListing"].isString()) {
                     const auto value = root["duplicateListing"].getString();
@@ -71,8 +72,11 @@ namespace uapmd_jsfx {
                     value == JsfxDuplicateListing::HideExactDuplicates
                         ? "hideExactDuplicates" : "preferLatestVersion");
             std::ofstream stream{file, std::ios::trunc};
-            if (stream)
-                stream << choc::json::toString(root, true);
+            if (!stream)
+                return;
+            stream << choc::json::toString(root, true);
+            stream.close();
+            uapmd_plugin_hosting::persistApplicationData();
         }
 
         std::optional<std::string> readFile(const std::filesystem::path& path) {
@@ -339,7 +343,7 @@ namespace uapmd_jsfx {
     };
 
     JsfxPluginFormat::JsfxPluginFormat() : impl_(std::make_unique<Impl>()) {
-        impl_->scanning.duplicateListing(loadDuplicateListing());
+        loadSettings();
     }
 
     JsfxPluginFormat::~JsfxPluginFormat() = default;
@@ -419,6 +423,10 @@ namespace uapmd_jsfx {
 
     JsfxDuplicateListing JsfxPluginFormat::duplicateListing() const {
         return impl_->scanning.duplicateListing();
+    }
+
+    void JsfxPluginFormat::loadSettings() {
+        impl_->scanning.duplicateListing(loadDuplicateListing());
     }
 
     void JsfxPluginFormat::duplicateListing(JsfxDuplicateListing value) {

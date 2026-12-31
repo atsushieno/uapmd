@@ -136,8 +136,11 @@ namespace uapmd_app {
                 message += " (and " + std::to_string(failures.size() - 1) + " more)";
             report(message, true);
         }
-        if (filesWritten > 0)
+        if (filesWritten > 0) {
+            // The scan saves nothing when it finds no effects, as when only include files were imported.
+            uapmd_plugin_hosting::persistApplicationData();
             refreshCatalog();
+        }
     }
 
     void JsfxResourcesWindow::beginFileImport() {
@@ -385,14 +388,12 @@ namespace uapmd_app {
             report("Removed a registered folder. Looking again for effects...", false);
         }
 
-        if (remidy_imgui::metalCheckbox("Also look in this platform's usual locations", &use_defaults_))
-            applyToFormat();
-
+        // Empty on Android, iOS and the web, where the choice would mean nothing.
         const auto defaults = jsfx->defaultSearchPaths();
-        if (use_defaults_) {
-            if (defaults.empty())
-                ImGui::TextDisabled("This platform has no conventional JSFX location.");
-            else
+        if (!defaults.empty()) {
+            if (remidy_imgui::metalCheckbox("Also look in this platform's usual locations", &use_defaults_))
+                applyToFormat();
+            if (use_defaults_)
                 for (auto& path : defaults)
                     ImGui::BulletText("%s", path.string().c_str());
         }

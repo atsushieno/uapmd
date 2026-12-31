@@ -25,6 +25,8 @@ namespace uapmd_plugin_hosting {
     // is cached, nothing persists, and scanning simply runs again next launch.
     void applicationDataDirectory(std::filesystem::path path);
     const std::filesystem::path& applicationDataDirectory();
+    // Call after writing there: a browser keeps those files only once they are saved to its storage. No-op elsewhere.
+    void persistApplicationData();
     // Where data that can be produced again may be kept, which the platform may purge; empty when unknown.
     void applicationCacheDirectory(std::filesystem::path path);
     const std::filesystem::path& applicationCacheDirectory();

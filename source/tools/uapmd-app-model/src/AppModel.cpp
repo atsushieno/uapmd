@@ -358,6 +358,10 @@ void uapmd_app::AppModel::notifyUiReady() {
 }
 
 void uapmd_app::AppModel::notifyPersistentStorageReady() {
+#if UAPMD_HAS_JSFX
+    if (jsfxPluginFormat_)
+        jsfxPluginFormat_->loadSettings();
+#endif
     {
         std::lock_guard<std::mutex> lock(startupScanMutex_);
         persistentStorageReady_ = true;

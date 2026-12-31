@@ -235,6 +235,10 @@ const std::filesystem::path& applicationDataDirectory() {
     return applicationDataDirectoryStorage();
 }
 
+void persistApplicationData() {
+    syncBrowserFsAsync(applicationDataDirectory(), "application data");
+}
+
 namespace {
     std::filesystem::path& applicationCacheDirectoryStorage() {
         static std::filesystem::path instance{};
