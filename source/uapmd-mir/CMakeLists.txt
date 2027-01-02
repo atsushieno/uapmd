@@ -270,7 +270,7 @@ if(UAPMD_ENABLE_AUDIOCPP)
     elseif(NOT EXISTS "${_beat_this_model}")
         message(FATAL_ERROR "Cannot find UAPMD_BEAT_THIS_MODEL: ${_beat_this_model}")
     endif()
-    target_sources(uapmd-mir PRIVATE src/BeatThisAddin.cpp src/BeatThis.cpp)
+    target_sources(uapmd-mir PRIVATE src/BeatThisAddin.cpp src/BeatThis.cpp src/MirBeatGrid.cpp)
     target_include_directories(uapmd-mir PRIVATE ${choc_SOURCE_DIR})
     target_compile_definitions(uapmd-mir PRIVATE UAPMD_ENABLE_AUDIOCPP=1)
     set_source_files_properties(src/BeatThis.cpp PROPERTIES COMPILE_DEFINITIONS

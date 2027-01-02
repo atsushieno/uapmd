@@ -1,9 +1,38 @@
 # Beat This! with audio.cpp (AI slop)
 
-Right-click an audio clip and choose **Populate master track from beats (Beat This!)**.
-The command adds one undoable MIDI 2.0 clip to the master track. It leaves
-the audio untouched. To cancel, open the clip menu again and choose **Cancel
-Beat This!**. The Addin Manager lists it as **Beat This! (audio.cpp)**.
+Choose **Project → Detect tempo from rendered song (Beat This!)** to analyze
+the mix across tracks and clips. UAPMD renders a temporary WAV from the first
+project content through the last, preserving its timeline offset. To try a
+drum track on its own, solo it before running the command.
+
+For a single source, right-click a file-backed, unwarped audio clip and choose
+**Populate master track from beats (Beat This!)**. This reads the trimmed
+region directly from the file.
+
+Choose a tempo mode in either submenu.
+
+- **Automatic** fits a steady tempo first. It adds a new section when the
+  detected beats drift away from that grid over several beats. Use this
+  for most songs, including those with tempo changes.
+- **Constant** fits one tempo across the whole selection. This works best
+  for a recording made to a fixed click.
+- **Follow performance** keeps the original timing of each detected beat.
+  It also preserves detection jitter, which can create many tempo events.
+
+Both commands leave the audio untouched. To cancel, reopen either menu and
+choose **Cancel Beat This!**. The Addin Manager lists the addin as
+**Beat This! (audio.cpp)**.
+
+## Comparing results
+
+Each run adds one undoable MIDI 2.0 master clip. Overlapping clips contribute
+to the same tempo map. At the same sample, the highest clip ID wins separately
+for tempo and meter. Events at different times all remain active.
+
+To compare results, right-click a master clip and choose **Disable Clip**.
+Its events leave the map until you choose **Enable Clip**. To remove a result,
+choose **Delete master clip**. You can also use **Delete other master clip**
+to choose by ID, name and start time. Deletion is undoable.
 
 ## Desktop setup
 
@@ -26,9 +55,9 @@ Beat This!**. The Addin Manager lists it as **Beat This! (audio.cpp)**.
 
 ## Timing and limitations
 
-The command reads the trimmed region of a file-backed, unwarped audio clip.
-It skips insertion if the source has changed or an existing master clip
-overlaps the selected range. Errors are reported through the remidy logger.
+Song analysis skips insertion if the project revision changes during the job.
+Single-clip analysis checks the source and trim again before insertion.
+Errors are reported through the remidy logger.
 
 A worker downmixes the selection and resamples it to 22,050 Hz before writing
 a temporary float WAV. This bypasses audio.cpp's optional libsoxr resampler.
@@ -36,10 +65,18 @@ A separate CPU process runs inference, keeping audio.cpp's ggml independent
 of the one linked into UAPMD for BSRoformer.cpp. The worker removes the WAV
 and JSON files when the job ends.
 
-The first detected beat anchors the master clip. Each subsequent beat advances
-one quarter note. Tempo changes follow the detected intervals without smoothing,
-so timing jitter can produce extra events. The last tempo continues to the
-clip end. A pair of downbeats two to sixteen pulses apart defines a measure
+Each detected beat advances one quarter note. Automatic and Constant estimate
+both the starting time and the tempo by fitting beat times against beat numbers.
+The fit gives less weight to outliers. Automatic uses a 30 ms drift threshold
+on the median timing error over three beats. Each section spans at least four
+beat intervals, and neighboring sections merge if one tempo fits both.
+For a single section, UAPMD rounds to a whole BPM only when the resulting
+change in total grid length is under 10 ms. A missed or extra beat can still
+affect the fitted grid. Existing master clips keep their saved events until
+you remove or disable them and run a new analysis.
+
+Meter inference uses the detected downbeats in all three modes.
+A pair of downbeats two to sixteen pulses apart defines a measure
 with a quarter-note denominator. A shorter initial pickup gets its own meter.
 Without a usable downbeat pair, the engine defaults to 4/4. Check the inferred
 meter for compound time, half-time detections and missed downbeats.

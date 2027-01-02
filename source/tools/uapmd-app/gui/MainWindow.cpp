@@ -118,6 +118,8 @@ MainWindow::MainWindow(GuiDefaults defaults)
         "/uapmd/audio-import/stem-separator/v1", &stemSeparatorRegistry_);
     audioImportWindow_.setStemSeparatorRegistry(&stemSeparatorRegistry_);
     addinRuntime_.registerExtensionPoint("/uapmd/app/model/v1", &appModel);
+    addinRuntime_.registerExtensionPoint("/uapmd/app/project-audio-render/v1",
+        static_cast<uapmd_addin::ProjectAudioRenderer*>(&appModel));
     appModel.showVirtualMidiDevices = [this]() {
         showVirtualMidiDevicesWindow_ = !showVirtualMidiDevicesWindow_;
     };
@@ -1403,8 +1405,8 @@ void MainWindow::renderCommandMenuItems(const uapmd_addin::CommandRegistry& regi
         if (!enabled)
             ImGui::BeginDisabled();
         const auto label = std::string(command->title()) + "##" + std::string(command->id());
-        if (contextActionMenuItem(label.c_str()))
-            command->invoke();
+        renderAddinCommand(label.c_str(), dynamic_cast<uapmd_addin::CommandChoices*>(command),
+                           nullptr, [command] { command->invoke(); });
         if (!enabled)
             ImGui::EndDisabled();
     }

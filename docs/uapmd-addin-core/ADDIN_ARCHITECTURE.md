@@ -54,6 +54,14 @@ with the same contract, for actions that operate on the project's content
 (such as analysis or transcription across all clips). The application lists
 them in its Project menu.
 
+`/uapmd/app/project-audio-render/v1` exposes `uapmd_addin::ProjectAudioRenderer`.
+Call `renderProjectAudio()` on the main thread to start a temporary offline mix.
+The host shares the export renderer with this service and rejects concurrent
+renders. A worker can request cancellation through `job->cancel`. Once
+`job->finished` is true, check `job->error` before using the WAV at `job->path`.
+Keep the job alive while reading the file. Its first frame corresponds to
+`job->start_sample` on the timeline.
+
 `/uapmd/app/clip-command/v1` exposes the `uapmd_addin::ClipCommandRegistry`, for
 actions that apply to a single clip. It follows the same contribute-and-remove
 rule, with `uapmd_addin::ClipCommand` adding a `uapmd_addin::ClipCommandTarget`
@@ -65,6 +73,13 @@ clip APIs take, plus enough to answer `appliesTo()` -- an addin resolves the
 clip itself through `/uapmd/engine/v1`. A host with nowhere to present per-clip
 actions leaves this point unregistered, which addins must tolerate. The
 application offers these in the clip context menu of both timeline views.
+
+Both command types can also implement `uapmd_addin::CommandChoices`. The app
+shows a submenu when `choices()` returns labels. Selecting one calls
+`invokeChoice()` with its index and the clip target, or a null target for an
+application or project command. A command can return an empty list while
+running to present a single cancel action. Keep `invoke()` as the default
+action for hosts without submenu support.
 
 `/uapmd/app/timeline/clip-editor/v1` exposes the
 `uapmd_addin::ClipEditorRegistry`. Clip editor addins are registered

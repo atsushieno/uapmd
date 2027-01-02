@@ -6,8 +6,9 @@ time-signature and chord meta events. It ships two independent analysis backends
 that produce the same kind of output through the same writer:
 
 The desktop library also carries [pitch transcription](PITCH_TRANSCRIPTION.md)
-and optionally [Beat This!](BEAT_THIS.md). Beat This! works on a selected clip
-and shares the master clip writer with the two project commands described here.
+and optionally [Beat This!](BEAT_THIS.md). Beat This! analyzes the rendered
+song or a selected clip and shares the master clip writer with the two project
+commands described here.
 
 | | libsonare backend | librosa.cpp backend |
 |---|---|---|

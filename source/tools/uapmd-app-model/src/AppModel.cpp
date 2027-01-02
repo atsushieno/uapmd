@@ -4055,10 +4055,38 @@ void uapmd_app::AppModel::newProject(std::function<void(ProjectResult)> callback
 }
 
 bool uapmd_app::AppModel::startRenderToFile(const RenderToFileSettings& settings) {
+    return startRenderJob(settings, std::make_shared<RenderJobState>());
+}
+
+std::shared_ptr<uapmd_addin::ProjectAudioRenderer::Job> uapmd_app::AppModel::renderProjectAudio() {
+    if (transportController_->isRecording())
+        throw std::runtime_error("Stop recording before rendering the project");
+    const auto bounds = timelineContentBounds();
+    if (!bounds.hasContent || bounds.endSeconds <= 0)
+        throw std::runtime_error("No song to render");
+
+    std::string error;
+    auto dir = createTempProjectDirectory(error);
+    if (!dir)
+        throw std::runtime_error(error);
+    auto job = std::make_shared<RenderJobState>();
+    job->mix_directory = std::make_unique<ScopedTempDir>(std::move(*dir));
+    job->path = job->mix_directory->get() / "mix.wav";
+    RenderToFileSettings settings;
+    settings.outputPath = job->path;
+    settings.startSeconds = std::max(0.0, bounds.startSeconds);
+    settings.endSeconds = bounds.endSeconds;
+    settings.tailSeconds = 0;
+    if (!startRenderJob(settings, job))
+        throw std::runtime_error("Cannot render while the engine is busy");
+    return job;
+}
+
+bool uapmd_app::AppModel::startRenderJob(const RenderToFileSettings& settings,
+                                         const std::shared_ptr<RenderJobState>& job) {
     if (isReloadingPlugins() || (settings.outputPath.empty() && !settings.outputHandle))
         return false;
 
-    auto job = std::make_shared<RenderJobState>();
     {
         std::scoped_lock jobLock(renderJobMutex_);
         if (activeRenderJob_)
@@ -4066,7 +4094,7 @@ bool uapmd_app::AppModel::startRenderToFile(const RenderToFileSettings& settings
         activeRenderJob_ = job;
     }
 
-    {
+    if (!job->mix_directory) {
         std::scoped_lock statusLock(renderStatusMutex_);
         renderStatus_ = {};
         renderStatus_.running = true;
@@ -4074,9 +4102,19 @@ bool uapmd_app::AppModel::startRenderToFile(const RenderToFileSettings& settings
         renderStatus_.message = "Preparing render...";
     }
 
-    std::thread([this, job, settings]() {
-        runRenderToFile(settings, job);
-    }).detach();
+    try {
+        std::thread([this, job, settings]() {
+            runRenderToFile(settings, job);
+        }).detach();
+    } catch (const std::system_error&) {
+        std::scoped_lock jobLock(renderJobMutex_);
+        activeRenderJob_.reset();
+        if (!job->mix_directory) {
+            std::scoped_lock statusLock(renderStatusMutex_);
+            renderStatus_ = {};
+        }
+        return false;
+    }
 
     return true;
 }
@@ -4113,14 +4151,18 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
         std::scoped_lock jobLock(renderJobMutex_);
         if (activeRenderJob_ == job)
             activeRenderJob_.reset();
+        job->finished = true;
     };
 
-    auto updateStatus = [this](auto updater) {
+    auto updateStatus = [this, &job](auto updater) {
+        if (job->mix_directory)
+            return;
         std::scoped_lock statusLock(renderStatusMutex_);
         updater(renderStatus_);
     };
 
     auto fail = [&](const std::string& message) {
+        job->error = message;
         updateStatus([&](auto& status) {
             status.running = false;
             status.completed = true;
@@ -4355,6 +4397,9 @@ void uapmd_app::AppModel::runRenderToFile(RenderToFileSettings settings, std::sh
             }
         }
 
+        job->sample_rate = sampleRate;
+        job->start_sample = std::llround(settings.startSeconds * sampleRate);
+        job->frames = std::llround(result.renderedSeconds * sampleRate);
         updateStatus([&](auto& status) {
             status.progress = 1.0;
             status.renderedSeconds = result.renderedSeconds;

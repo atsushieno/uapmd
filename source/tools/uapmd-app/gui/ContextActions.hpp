@@ -3,6 +3,7 @@
 #include <imgui.h>
 #include "SharedTheme.hpp"
 #include <imgui_internal.h>
+#include <uapmd-addin-core/uapmd-addin-core.hpp>
 
 namespace uapmd_app_gui {
 
@@ -39,6 +40,23 @@ inline bool contextActionMenuItem(const char* label, bool selected = false)
                                            ImVec2(0.0f, ImGui::GetFrameHeight()));
     ImGui::PopStyleVar();
     return clicked;
+}
+
+inline void renderAddinCommand(const char* label, uapmd_addin::CommandChoices* command,
+                               const uapmd_addin::ClipCommandTarget* target, auto invoke)
+{
+    const auto choices = command ? command->choices() : std::span<const std::string_view>{};
+    if (choices.empty()) {
+        if (contextActionMenuItem(label))
+            invoke();
+        return;
+    }
+    if (ImGui::BeginMenu(label)) {
+        for (size_t i = 0; i < choices.size(); ++i)
+            if (contextActionMenuItem(std::string(choices[i]).c_str()))
+                command->invokeChoice(i, target);
+        ImGui::EndMenu();
+    }
 }
 
 } // namespace uapmd_app_gui

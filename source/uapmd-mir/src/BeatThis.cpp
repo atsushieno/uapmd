@@ -206,33 +206,33 @@ std::vector<double> readTimes(const choc::value::ValueView& values, double durat
 }
 
 MasterClip makeBeatMap(const uapmd::ProjectClipSnapshot& clip, uint32_t resolution,
-                       const std::string& json) {
+                       const std::string& json, BeatGridMode mode) {
     const auto data = choc::json::parse(json);
     const auto duration = clip.durationSamples / clip.sampleRate;
     const auto beats = readTimes(data["beats"], duration);
     const auto downbeats = readTimes(data["downbeats"], duration);
-    if (beats.size() < 2)
-        throw std::runtime_error("Fewer than two beats detected");
+    const auto grid = fitBeatGrid(beats, mode);
 
-    // Anchor tick zero at the first pulse, leaving any leading silence alone.
-    // One interval is one quarter note. Derive ticks from indices, avoiding
-    // rounding drift even over a long performance with changing tempo.
+    // Keep quarter-note indices exact even when the fitted beat times move.
     MasterClip result;
     result.tick_resolution = resolution;
     const auto tick = [resolution](size_t index) { return uint64_t(index) * resolution; };
-    for (size_t i = 0; i + 1 < beats.size(); ++i) {
-        const double bpm = 60.0 / (beats[i + 1] - beats[i]);
-        if (bpm < 6000000000.0 / UINT32_MAX || bpm > 960.0)
+    for (size_t i = 0; i + 1 < grid.size(); ++i) {
+        const auto& from = grid[i];
+        const auto& to = grid[i + 1];
+        const double bpm = 60.0 * (to.beat - from.beat) / (to.seconds - from.seconds);
+        if (!std::isfinite(bpm) || bpm < 6000000000.0 / UINT32_MAX || bpm > 960.0)
             throw std::runtime_error("Beat interval outside the supported tempo range");
         if (result.tempos.empty() || std::abs(result.tempos.back().bpm - bpm) > 1e-6)
-            result.tempos.push_back({tick(i), bpm});
+            result.tempos.push_back({tick(from.beat), bpm});
     }
     result.bpm = result.tempos.front().bpm;
     result.position = uapmd::TimelinePosition::fromSamples(
-        clip.position.samples + std::llround(beats.front() * clip.sampleRate),
+        clip.position.samples + std::llround(grid.front().seconds * clip.sampleRate),
         static_cast<int32_t>(clip.sampleRate), result.bpm);
-    result.end_tick = tick(beats.size() - 1) +
-        std::llround((duration - beats.back()) * result.tempos.back().bpm * resolution / 60.0);
+    const auto& last = grid[grid.size() - 2];
+    result.end_tick = tick(last.beat) + std::llround(
+        std::max(0.0, duration - last.seconds) * result.tempos.back().bpm * resolution / 60.0);
 
     // Count quarter-note pulses between downbeats. Represent a short
     // pickup explicitly: otherwise MidiClipSourceNode extends the first
@@ -246,6 +246,8 @@ MasterClip makeBeatMap(const uapmd::ProjectClipSnapshot& clip, uint32_t resoluti
         if (previous) {
             const auto count = index - *previous;
             if (count >= 2 && count <= 16) {
+                if (tick(*previous) >= result.end_tick)
+                    break;
                 if (result.signatures.empty() && *previous > 0 && *previous < count)
                     result.signatures.push_back({0, static_cast<uint8_t>(*previous), 4});
                 if (result.signatures.empty() || result.signatures.back().numerator != count)
@@ -260,7 +262,7 @@ MasterClip makeBeatMap(const uapmd::ProjectClipSnapshot& clip, uint32_t resoluti
 } // namespace
 
 MasterClip analyzeBeats(const uapmd::ProjectClipSnapshot& clip, uint32_t resolution,
-                        const std::atomic<bool>& cancel) {
+                        const std::atomic<bool>& cancel, BeatGridMode mode) {
     WorkingDirectory work;
     const auto input = work.path / "clip.wav";
     const auto output = work.path / "beats.json";
@@ -273,7 +275,7 @@ MasterClip analyzeBeats(const uapmd::ProjectClipSnapshot& clip, uint32_t resolut
     std::ifstream file(output);
     if (!file)
         throw std::runtime_error("Missing Beat This! output");
-    return makeBeatMap(clip, resolution, std::string(std::istreambuf_iterator<char>(file), {}));
+    return makeBeatMap(clip, resolution, std::string(std::istreambuf_iterator<char>(file), {}), mode);
 }
 
 } // namespace uapmd_mir

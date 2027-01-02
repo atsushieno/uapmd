@@ -1,6 +1,8 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
+#include <string>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -79,6 +81,26 @@ private:
     std::vector<Command*> commands_;
 };
 
+// /uapmd/app/project-audio-render/v1. Start on the main thread. The host
+// owns the temporary mix until the last reference is released. Read the
+// result only after finished becomes true. start_sample locates frame zero
+// of the file on the project timeline.
+class ProjectAudioRenderer {
+public:
+    struct Job {
+        std::atomic<bool> cancel{false};
+        std::atomic<bool> finished{false};
+        std::string error;
+        std::filesystem::path path;
+        int32_t sample_rate{};
+        int64_t start_sample{};
+        int64_t frames{};
+    };
+
+    virtual ~ProjectAudioRenderer() = default;
+    virtual std::shared_ptr<Job> renderProjectAudio() = 0;
+};
+
 // Model-thread services with an optional panel. update() runs even when the
 // window is hidden; addins unregister before destroying their panel.
 class Panel {
@@ -113,6 +135,16 @@ struct ClipCommandTarget {
     int32_t clip_id{-1};
     bool midi_clip{false};
     bool master_track{false};
+};
+
+// Optional secondary interface for Command and ClipCommand. Hosts can show
+// the choices in a submenu. An empty list presents the ordinary action, and
+// invoke() continues to run the default choice in hosts without submenus.
+class CommandChoices {
+public:
+    virtual ~CommandChoices() = default;
+    virtual std::span<const std::string_view> choices() const noexcept = 0;
+    virtual void invokeChoice(size_t index, const ClipCommandTarget* target) noexcept = 0;
 };
 
 // Commands scoped to one clip rather than to the application. The host offers

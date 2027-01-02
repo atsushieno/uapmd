@@ -23,6 +23,7 @@
 #include <uapmd-midi-service/uapmd-midi-service.hpp>
 #include <uapmd-data/uapmd-data.hpp>
 #include <uapmd-engine/uapmd-engine.hpp>
+#include <uapmd-addin-core/uapmd-addin-core.hpp>
 #include <uapmd-file/IDocumentProvider.hpp>
 
 namespace uapmd_app {
@@ -71,7 +72,7 @@ namespace uapmd_app {
         double loopEndSeconds() const;
     };
 
-    class AppModel : uapmd_midi_service::MidiIOManagerFeature {
+    class AppModel : uapmd_midi_service::MidiIOManagerFeature, public uapmd_addin::ProjectAudioRenderer {
         friend class VirtualMidiDevicesAddin;
         // Installed by the addin; invoked after per-instance configuration is applied.
         std::function<void(int32_t)> register_virtual_midi_device_;
@@ -742,15 +743,17 @@ namespace uapmd_app {
         };
 
         bool startRenderToFile(const RenderToFileSettings& settings);
+        std::shared_ptr<ProjectAudioRenderer::Job> renderProjectAudio() override;
         void cancelRenderToFile();
         RenderToFileStatus getRenderToFileStatus() const;
         void clearCompletedRenderStatus();
 
     private:
-        struct RenderJobState {
-            std::atomic<bool> cancel{false};
+        struct RenderJobState : ProjectAudioRenderer::Job {
+            std::unique_ptr<ScopedTempDir> mix_directory;
         };
 
+        bool startRenderJob(const RenderToFileSettings& settings, const std::shared_ptr<RenderJobState>& job);
         void runRenderToFile(RenderToFileSettings settings, std::shared_ptr<RenderJobState> job);
 
         // The two halves every project replacement shares: destroying what the
