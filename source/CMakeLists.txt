@@ -35,6 +35,10 @@ option(UAPMD_ENABLE_LIBROSA_CPP "Build against librosa.cpp (ISC, fetches MPL-2.0
 # libsonare. The BS-Roformer stem separation addin in the same directory is always built
 # too, so uapmd-mir is added unconditionally and gates the analysis half internally.
 option(UAPMD_ENABLE_MIR "Build the music-analysis addins in uapmd-mir (tempo, meter, chords)" OFF)
+option(UAPMD_ENABLE_AUDIOCPP "Build the desktop Beat This! addin (external audio.cpp CLI, downloads MIT model)" OFF)
+if(UAPMD_ENABLE_AUDIOCPP AND (EMSCRIPTEN OR ANDROID OR IOS OR UAPMD_TARGET_WASM))
+    message(FATAL_ERROR "UAPMD_ENABLE_AUDIOCPP requires a desktop host with child process support")
+endif()
 option(UAPMD_ENABLE_LIBSONARE "Build the libsonare MIR backend (requires UAPMD_ENABLE_MIR)" ON)
 
 # ysfx is Apache-2.0, so it belongs with the other Apache-2.0 opt-ins rather than in a

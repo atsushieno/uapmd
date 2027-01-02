@@ -1,9 +1,7 @@
 // The single entry point of the uapmd-mir addin library.
 //
-// The library always carries pitch transcription. The music-analysis addins are
-// compiled in only when UAPMD_ENABLE_MIR is set, because librosa.cpp and
-// libsonare are not fetched otherwise. This file is the one place that knows
-// which of them exist, so that the exported entry is present either way.
+// Pitch transcription is always present. Beat This! and the librosa.cpp /
+// libsonare analysis addins are independent build options.
 
 #include <span>
 #include <vector>
@@ -13,6 +11,9 @@
 using namespace uapmd_addin;
 
 extern Addin* uapmd_pitch_transcription_addin() noexcept;
+#ifdef UAPMD_ENABLE_AUDIOCPP
+extern Addin* uapmd_beat_this_addin() noexcept;
+#endif
 #if UAPMD_ENABLE_MIR_ANALYSIS
 extern Addin* uapmd_mir_analysis_addin() noexcept;
 extern Addin* uapmd_mir_librosa_addin() noexcept;
@@ -24,6 +25,9 @@ class UapmdMirEntry final : public AddinEntry {
 public:
     UapmdMirEntry() {
         addins_.push_back(uapmd_pitch_transcription_addin());
+#ifdef UAPMD_ENABLE_AUDIOCPP
+        addins_.push_back(uapmd_beat_this_addin());
+#endif
 #if UAPMD_ENABLE_MIR_ANALYSIS
         addins_.push_back(uapmd_mir_analysis_addin());
         addins_.push_back(uapmd_mir_librosa_addin());

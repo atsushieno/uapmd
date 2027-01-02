@@ -5,9 +5,9 @@ and writes the result back as **master-track MIDI clips** carrying tempo,
 time-signature and chord meta events. It ships two independent analysis backends
 that produce the same kind of output through the same writer:
 
-Other features are built from `source/uapmd-mir/` without being part of this
-package or its build gate: [pitch transcription](PITCH_TRANSCRIPTION.md) and the
-stem separation addins.
+The desktop library also carries [pitch transcription](PITCH_TRANSCRIPTION.md)
+and optionally [Beat This!](BEAT_THIS.md). Beat This! works on a selected clip
+and shares the master clip writer with the two project commands described here.
 
 | | libsonare backend | librosa.cpp backend |
 |---|---|---|
@@ -32,6 +32,7 @@ a call into libsonare or librosa lives in shared code that both use:
 |---|---|
 | `src/MirTempoMap.{hpp,cpp}` | analysis-window scheduling, octave/short-run resolution, run grouping, transition refinement, `tempoMapTimeToTicks` |
 | `src/MirMeterMap.{hpp,cpp}` | per-beat accent strengths, the meter-segmentation DP, the candidate meter table |
+| `src/MirMasterClip.{hpp,cpp}` | shared analysis result, MIDI 2.0 events and master track insertion |
 | `src/MirDiagnostics.hpp` | the buffered raw-value diagnostic log |
 
 A backend supplies only primitives: a per-window tempo estimate
@@ -47,19 +48,10 @@ reason is spread across three layers.
 
 ## Build configuration
 
-**The whole module is off by default.** The analysis results are not trustworthy
-yet — see [Where the timing goes wrong](#where-the-timing-goes-wrong) — so
-`source/CMakeLists.txt` declares `option(UAPMD_ENABLE_MIR ... OFF)` and only calls
-`add_subdirectory(uapmd-mir)` when it is set:
-
-```bash
-cmake -B cmake-build-debug -G Ninja -DCPM_SOURCE_CACHE=~/.cache/CPM/uapmd -DUAPMD_ENABLE_MIR=ON
-```
-
-Both CPM declarations live inside `source/uapmd-mir/CMakeLists.txt`, so a build
-without `UAPMD_ENABLE_MIR` neither fetches nor compiles librosa.cpp or libsonare.
-The module's own CMakeLists starts with a `FATAL_ERROR` guard so it cannot be
-pulled in by accident.
+The two project commands are experimental and disabled by default. Set
+`UAPMD_ENABLE_MIR=ON` and `UAPMD_ENABLE_LIBROSA_CPP=ON` to build them.
+The separate `UAPMD_ENABLE_AUDIOCPP` option enables Beat This! without either
+dependency.
 
 Within an MIR-enabled build:
 
@@ -74,13 +66,12 @@ Within an MIR-enabled build:
 
 `uapmd-mir` is a `SHARED` library deployed through `add_uapmd_addin_library()` /
 `deploy_uapmd_addin_library()`, i.e. it is loaded as an external addin, not linked
-into the app. A build with the module disabled simply has no such addin to load.
+into the app.
 
 ## Shared pipeline
 
-Both commands run the same eight steps on a detached `std::thread`
-owned by the `Command` object. The command's `title()` doubles as a progress readout while
-`running_` is set, and `enabled()` returns false during a run.
+Both commands analyze audio on a worker thread and queue the timeline edit
+on the main thread. Invoking a running command requests cancellation.
 
 ```
 audio source (whole file)
@@ -88,7 +79,7 @@ audio source (whole file)
   -> backend analysis            (tempo map / beat grid / meter map / chords)
   -> AnalysisResult              (times in SECONDS, relative to the audio source)
   -> seconds -> ticks conversion (shared tempo-map integration)
-  -> makeMasterClip()            (UMP stream + absolute tick timestamps)
+  -> MasterClip::insert()        (UMP stream + absolute tick timestamps)
   -> TimelineFacade::addMasterMidiClip()
   -> MidiClipSourceNode          (ticks -> samples, using the same tempo map)
   -> MasterTrackSnapshot         (samples -> seconds, plus clip start offset)
@@ -121,8 +112,7 @@ entry points take `std::span<const float>`; the librosa.cpp side converts to
 
 ### 3. `AnalysisResult`
 
-Each command file declares its own private copy of the same struct — they are
-not shared, but they are field-for-field identical:
+Both commands use the same `AnalysisResult` in `MirMasterClip.hpp`.
 
 ```cpp
 struct AnalysisResult {
@@ -163,7 +153,7 @@ ticks(t) = Σ_segments (segment length in seconds) * bpm_segment / 60 * TPQN
 `MidiClipSourceNode::computeSampleTimeline()` is the exact inverse of this, so
 the seconds → ticks → samples round trip is consistent.
 
-### 6. `makeMasterClip()`
+### 6. `MasterClip::insert()`
 
 Both build the same UMP stream: `deltaClockstamp(0)`, `dctpq(tickResolution)`,
 `deltaClockstamp(0)`, `startOfClip()`, then a tick-sorted, priority-sorted event
@@ -176,9 +166,9 @@ list —
 | 2 | `UmpFactory::metadataText(... "MIR chord <label>")` |
 | 3 | `endOfClip()` at the clip-duration tick |
 
-each preceded by a `deltaClockstamp` delta. The `denominator` passed here is the
-literal value (4, 8), which matches both the Flex Data time-signature encoding and
-`uapmd::MidiTimeSignatureChange::denominator` — that convention is correct.
+Each event group begins with a `deltaClockstamp`. The timeline keeps the
+literal denominator (4, 8) and the writer uses `encodeMidiTimeSignatureDenominator`
+to encode it as an exponent in the UMP message.
 
 Note that the hand-written delta clockstamps largely do not matter. Scheduling
 uses the parallel *absolute* tick array passed as `umpTickTimestamps`, and

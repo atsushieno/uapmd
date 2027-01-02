@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -44,7 +45,8 @@ bool readMono(const uapmd::ProjectDocumentView& view,
 // whichever Nyquist is lower.
 std::vector<float> resample(const std::vector<float>& input,
                             double source_rate,
-                            double target_rate);
+                            double target_rate,
+                            const std::atomic<bool>* cancel = nullptr);
 
 // Adds `notes` as a MIDI 2.0 clip at the audio clip's position on its track,
 // resized to the audio clip's length so there is room to draw automation over

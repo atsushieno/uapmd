@@ -2,8 +2,8 @@
 #
 # The uapmd-mir addin library itself is always built, because it always carries
 # the pitch transcription addin, which needs neither librosa.cpp nor libsonare.
-# UAPMD_ENABLE_MIR gates only the music-analysis addins inside it -- their
-# results are not yet trustworthy.
+# UAPMD_ENABLE_MIR gates the libsonare and librosa.cpp analysis addins.
+# Beat This! uses a separate opt-in switch.
 #
 # The static built-in addins below are separate libraries with their own options:
 # BS-Roformer is unconditional, while Demucs, Basic Pitch and DrumScript are
@@ -242,6 +242,42 @@ if(UAPMD_ENABLE_LIBROSA_CPP)
     target_link_libraries(uapmd-mir PRIVATE librosa::librosa)
 else()
     target_compile_definitions(uapmd-mir PRIVATE UAPMD_ENABLE_LIBROSA=0)
+endif()
+
+if(UAPMD_ENABLE_MIR OR UAPMD_ENABLE_AUDIOCPP)
+    target_sources(uapmd-mir PRIVATE src/MirMasterClip.cpp)
+endif()
+
+if(UAPMD_ENABLE_AUDIOCPP)
+    # Keep audio.cpp in its own process. Its ggml is independent of the
+    # CPU-only ggml target used by BSRoformer.cpp below, including on Windows.
+    find_program(UAPMD_AUDIOCPP_CLI NAMES audiocpp_cli
+            PATHS "${CMAKE_CURRENT_BINARY_DIR}/audio.cpp-0.9.9"
+            DOC "Path to the audio.cpp CLI executable")
+    if(NOT UAPMD_AUDIOCPP_CLI)
+        message(STATUS "Set UAPMD_AUDIOCPP_CLI at runtime or put audiocpp_cli on PATH for Beat This!")
+        set(UAPMD_AUDIOCPP_CLI "audiocpp_cli")
+    endif()
+    set(UAPMD_BEAT_THIS_MODEL "" CACHE FILEPATH "Local Beat This! GGUF instead of downloading small0")
+    set(_beat_this_model "${UAPMD_BEAT_THIS_MODEL}")
+    if(NOT _beat_this_model)
+        set(_beat_this_model "${CMAKE_CURRENT_BINARY_DIR}/beat_this-small0.gguf")
+        file(DOWNLOAD
+                "https://huggingface.co/shiwano/beat-this-gguf/resolve/554dc10a5ddb4a3ae335687d659fb0b79fe6eca3/beat_this-small0.gguf"
+                "${_beat_this_model}"
+                EXPECTED_HASH SHA256=326636a38f2aa53cca8de0273538eadeb719a59dc19e34d633eba2966c5e7cc3
+                TLS_VERIFY ON)
+    elseif(NOT EXISTS "${_beat_this_model}")
+        message(FATAL_ERROR "Cannot find UAPMD_BEAT_THIS_MODEL: ${_beat_this_model}")
+    endif()
+    target_sources(uapmd-mir PRIVATE src/BeatThisAddin.cpp src/BeatThis.cpp)
+    target_include_directories(uapmd-mir PRIVATE ${choc_SOURCE_DIR})
+    target_compile_definitions(uapmd-mir PRIVATE UAPMD_ENABLE_AUDIOCPP=1)
+    set_source_files_properties(src/BeatThis.cpp PROPERTIES COMPILE_DEFINITIONS
+            "UAPMD_AUDIOCPP_CLI=\"${UAPMD_AUDIOCPP_CLI}\";UAPMD_BEAT_THIS_MODEL=\"${_beat_this_model}\"")
+    if(NOT (UAPMD_ENABLE_BASIC_PITCH OR UAPMD_ENABLE_DRUMSCRIPT))
+        uapmd_optimize_heavy_audio_feature_sources_in_debug(uapmd-mir src/ClipTranscription.cpp)
+    endif()
 endif()
 
 if(UAPMD_ENABLE_MIR)

@@ -16,13 +16,13 @@
 
 #if UAPMD_ENABLE_LIBSONARE
 #include <sonare/sonare_c.h>
-#include <umppi/umppi.hpp>
 #endif
 #include <uapmd-addin-core/uapmd-addin-core.hpp>
 #if UAPMD_ENABLE_LIBSONARE
 #include <uapmd-engine/uapmd-engine.hpp>
 #include "MainThreadTimelineEdit.hpp"
 #include "MirDiagnostics.hpp"
+#include "MirMasterClip.hpp"
 #include "MirTempoAnalysis.hpp"
 #include "MirRhythmAnalysis.hpp"
 #endif
@@ -35,8 +35,6 @@ namespace {
 
 constexpr std::string_view kCommandExtensionPoint{"/uapmd/app/project-command/v1"};
 constexpr uint32_t kDefaultTickResolution = 480;
-constexpr uint8_t kTempoGroup = 0;
-constexpr uint8_t kTempoChannel = 0;
 
 enum class MirStage {
     Idle,
@@ -45,58 +43,7 @@ enum class MirStage {
     Writing,
 };
 
-struct AnalysisResult {
-    uapmd::TimelinePosition position;
-    uint32_t tick_resolution{kDefaultTickResolution};
-    int64_t duration_samples{0};
-    double sample_rate{0.0};
-    double bpm{120.0};
-    uint8_t time_signature_numerator{4};
-    uint8_t time_signature_denominator{4};
-    std::vector<std::tuple<double, uint8_t, uint8_t>> time_signatures;
-    std::vector<std::pair<double, double>> tempo_points;
-    std::vector<std::pair<double, std::string>> chords;
-};
-
-uint64_t analysisTimeToTicks(const AnalysisResult& result, double seconds);
-
-std::vector<uapmd::MidiTimeSignatureChange> makeTimeSignatureChanges(
-        const AnalysisResult& result) {
-    const auto signatures = result.time_signatures.empty()
-        ? std::vector<std::tuple<double, uint8_t, uint8_t>>{
-            {0.0, result.time_signature_numerator, result.time_signature_denominator}}
-        : result.time_signatures;
-    std::vector<uapmd::MidiTimeSignatureChange> changes;
-    changes.reserve(signatures.size());
-    for (const auto& [time, numerator, denominator] : signatures)
-        changes.push_back({analysisTimeToTicks(result, time), numerator, denominator, 24, 8});
-    return changes;
-}
-
-std::vector<uapmd::MidiTempoChange> makeTempoChanges(const AnalysisResult& result) {
-    std::vector<uapmd::MidiTempoChange> changes;
-    changes.reserve(result.tempo_points.size());
-    for (const auto& [time, bpm] : result.tempo_points)
-        changes.push_back({analysisTimeToTicks(result, time), bpm});
-    if (changes.empty())
-        changes.push_back({0, result.bpm});
-    return changes;
-}
-
-double clampBpm(double bpm) {
-    return std::clamp(bpm, 0.0001, 960.0);
-}
-
-uint32_t bpmToTenNanoseconds(double bpm) {
-    return static_cast<uint32_t>(std::clamp(
-        6000000000.0 / clampBpm(bpm), 1.0,
-        static_cast<double>(std::numeric_limits<uint32_t>::max())));
-}
-
-uint64_t analysisTimeToTicks(const AnalysisResult& result, double seconds) {
-    return uapmd_mir::tempoMapTimeToTicks(
-        result.tempo_points, seconds, result.tick_resolution, result.bpm);
-}
+using uapmd_mir::AnalysisResult;
 
 std::string chordLabel(const SonareChord& chord) {
     static constexpr std::array<std::string_view, 12> roots{
@@ -112,92 +59,6 @@ std::string chordLabel(const SonareChord& chord) {
     if (quality >= qualities.size() || chord.quality == SONARE_CHORD_UNKNOWN)
         return std::string(roots[root]);
     return std::format("{}{}", roots[root], qualities[quality]);
-}
-
-void appendUmp(std::vector<uapmd_ump_t>& events, std::vector<uint64_t>& ticks,
-               const umppi::Ump& ump, uint64_t tick) {
-    const auto count = ump.getSizeInInts();
-    const std::array<uint32_t, 4> words{ump.int1, ump.int2, ump.int3, ump.int4};
-    for (int index = 0; index < count; ++index) {
-        events.push_back(words[static_cast<size_t>(index)]);
-        ticks.push_back(tick);
-    }
-}
-
-void appendDelta(std::vector<uapmd_ump_t>& events, std::vector<uint64_t>& ticks,
-                 uint64_t delta, uint64_t absoluteTick) {
-    appendUmp(events, ticks,
-               umppi::Ump(umppi::UmpFactory::deltaClockstamp(
-                   static_cast<uint32_t>(std::min<uint64_t>(delta, 0xFFFFFu)))),
-               absoluteTick);
-}
-
-std::pair<std::vector<uapmd_ump_t>, std::vector<uint64_t>> makeMasterClip(
-        const AnalysisResult& result) {
-    std::vector<uapmd_ump_t> events;
-    std::vector<uint64_t> ticks;
-    appendUmp(events, ticks, umppi::Ump(umppi::UmpFactory::deltaClockstamp(0)), 0);
-    appendUmp(events, ticks, umppi::Ump(umppi::UmpFactory::dctpq(
-        static_cast<uint16_t>(result.tick_resolution))), 0);
-    appendDelta(events, ticks, 0, 0);
-    appendUmp(events, ticks, umppi::Ump(umppi::UmpFactory::startOfClip()), 0);
-
-    struct ClipEvent {
-        uint64_t tick;
-        int priority;
-        std::vector<umppi::Ump> messages;
-    };
-    std::vector<ClipEvent> clipEvents;
-    if (result.tempo_points.empty()) {
-        clipEvents.push_back({0, 0, {umppi::UmpFactory::tempo(
-            kTempoGroup, kTempoChannel, bpmToTenNanoseconds(result.bpm))}});
-    } else {
-        for (const auto& [time, bpm] : result.tempo_points)
-            clipEvents.push_back({analysisTimeToTicks(result, time), 0,
-                                  {umppi::UmpFactory::tempo(
-                                      kTempoGroup, kTempoChannel, bpmToTenNanoseconds(bpm))}});
-    }
-    const auto signatures = result.time_signatures.empty()
-        ? std::vector<std::tuple<double, uint8_t, uint8_t>>{
-            {0.0, result.time_signature_numerator, result.time_signature_denominator}}
-        : result.time_signatures;
-    for (const auto& [time, numerator, denominator] : signatures) {
-        const auto tick = analysisTimeToTicks(result, time);
-        clipEvents.push_back({tick, 1, {umppi::UmpFactory::timeSignatureDirect(
-            kTempoGroup, kTempoChannel, numerator, uapmd::encodeMidiTimeSignatureDenominator(denominator), 0)}});
-    }
-
-    for (const auto& [time, label] : result.chords) {
-        const auto tick = analysisTimeToTicks(result, time);
-        clipEvents.push_back({tick, 2, umppi::UmpFactory::metadataText(
-            kTempoGroup, 0, kTempoChannel, 0, std::format("MIR chord {}", label))});
-    }
-
-    const auto durationSeconds = result.sample_rate > 0.0
-        ? static_cast<double>(result.duration_samples) / result.sample_rate : 0.0;
-    const auto endTick = analysisTimeToTicks(result, durationSeconds);
-    clipEvents.push_back({endTick, 3, {umppi::UmpFactory::endOfClip()}});
-
-    std::ranges::sort(clipEvents, [](const auto& left, const auto& right) {
-        if (left.tick != right.tick)
-            return left.tick < right.tick;
-        return left.priority < right.priority;
-    });
-    uint64_t lastTick = 0;
-    for (const auto& event : clipEvents) {
-        appendDelta(events, ticks, event.tick - lastTick, event.tick);
-        for (const auto& ump : event.messages)
-            appendUmp(events, ticks, ump, event.tick);
-        lastTick = event.tick;
-    }
-    return {std::move(events), std::move(ticks)};
-}
-
-bool intervalsOverlap(const uapmd::ProjectClipSnapshot& left,
-                      const uapmd::ProjectClipSnapshot& right) {
-    const auto leftEnd = left.position.samples + left.durationSamples;
-    const auto rightEnd = right.position.samples + right.durationSamples;
-    return left.position.samples < rightEnd && right.position.samples < leftEnd;
 }
 
 class MirCommand final : public Command {
@@ -365,7 +226,7 @@ private:
                 if (!sourceClip)
                     continue;
                 if (std::ranges::any_of(midiClips, [&](const auto& midiClip) {
-                        return intervalsOverlap(*sourceClip, midiClip);
+                        return uapmd_mir::intervalsOverlap(*sourceClip, midiClip);
                     }))
                     continue;
 
@@ -500,14 +361,8 @@ private:
             for (const auto& result : results) {
                 if (result.position.samples < lastEnd)
                     continue;
-                auto [events, ticks] = makeMasterClip(result);
-                const auto added = timeline.addMasterMidiClip(
-                    result.position, std::move(events), std::move(ticks), result.tick_resolution,
-                    result.bpm,
-                    makeTempoChanges(result),
-                    makeTimeSignatureChanges(result),
-                    "MIR: libsonare " + std::to_string(result.position.samples), false, "",
-                    uapmd::ProjectMutationOrigin::User);
+                auto clip = result.toMasterClip();
+                const auto added = clip.insert(timeline, "MIR: libsonare " + std::to_string(result.position.samples));
                 if (added.success)
                     lastEnd = result.position.samples + result.duration_samples;
             }

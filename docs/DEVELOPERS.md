@@ -90,6 +90,7 @@ It works with MIDI 1.0 inputs (translated, depending on the platform) to control
 
 These CMake options controls enablement of some modules:
 
+- `UAPMD_ENABLE_AUDIOCPP` enables the desktop [Beat This! addin](uapmd-mir/BEAT_THIS.md) independently of the other MIR options. It uses an external audio.cpp CLI and downloads the MIT-licensed small0 model unless a local GGUF is specified.
 - `UAPMD_ENABLE_MIR`: enables MIR module (experimental and not-yet-working module)
   - `UAPMD_ENABLE_BASIC_PITCH` : enables basic-pitch support (opt-in Apache2-licensed module)
   - `UAPMD_ENABLE_LIBSONARE` : enables libsonare support (opt-in Apache2-licensed module)

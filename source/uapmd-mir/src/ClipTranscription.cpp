@@ -78,7 +78,8 @@ bool readMono(const uapmd::ProjectDocumentView& view,
 
 std::vector<float> resample(const std::vector<float>& input,
                             double source_rate,
-                            double target_rate) {
+                            double target_rate,
+                            const std::atomic<bool>* cancel) {
     if (input.empty() || source_rate <= 0.0 || target_rate <= 0.0
         || std::abs(source_rate - target_rate) < 1e-9)
         return input;
@@ -95,6 +96,8 @@ std::vector<float> resample(const std::vector<float>& input,
     const auto length = static_cast<int64_t>(input.size());
 
     for (size_t i = 0; i < outputLength; ++i) {
+        if (cancel && i % 4096 == 0 && cancel->load(std::memory_order_relaxed))
+            return {};
         const auto centre = static_cast<double>(i) / ratio;
         const auto first = static_cast<int64_t>(std::floor(centre)) - halfWidth + 1;
         const auto last = static_cast<int64_t>(std::floor(centre)) + halfWidth;
