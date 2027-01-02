@@ -1179,11 +1179,13 @@ void SequenceEditor::renderTimeline(const RenderContext& context) {
                     if (context.clipActions.renderMenu)
                         context.clipActions.renderMenu(trackIndex, contextClip->clipId, trackState.requestedAddPosition);
 
-                    const bool enabled = !context.clipEnabled || context.clipEnabled(trackIndex, contextClip->clipId);
-                    if (contextActionMenuItem(enabled ? "Disable Clip" : "Enable Clip")) {
-                        if (context.setClipEnabled)
-                            context.setClipEnabled(trackIndex, contextClip->clipId, !enabled);
-                        ImGui::CloseCurrentPopup();
+                    if (contextClip->clipId >= 0) {
+                        const bool enabled = !context.clipEnabled || context.clipEnabled(trackIndex, contextClip->clipId);
+                        if (contextActionMenuItem(enabled ? "Disable Clip" : "Enable Clip")) {
+                            if (context.setClipEnabled)
+                                context.setClipEnabled(trackIndex, contextClip->clipId, !enabled);
+                            ImGui::CloseCurrentPopup();
+                        }
                     }
 
                     if (context.renderClipCommands)
@@ -1438,6 +1440,8 @@ void SequenceEditor::rebuildTimeline(const RenderContext& context, float laneHei
 
             auto preview = ensureClipPreview(trackIndex, clip, state);
             auto clipLabel = clip.name.empty() ? std::format("Clip {}", clip.clipId) : clip.name;
+            if (clip.isMasterTrack && clip.clipId >= 0 && context.clipEnabled && !context.clipEnabled(trackIndex, clip.clipId))
+                clipLabel = "(disabled) " + clipLabel;
             auto customNode = createClipContentNode(preview, context.uiScale, clipLabel);
             if (customNode)
                 node.InitalizeCustomNode(customNode);

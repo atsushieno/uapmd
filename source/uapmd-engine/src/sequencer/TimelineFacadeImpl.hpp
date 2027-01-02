@@ -69,6 +69,12 @@ namespace uapmd {
         // Model-thread view of the same master-track curve, including its TempoMap. Not
         // published to the audio thread: nothing there converts between seconds and beats.
         MasterTimelineMeta master_timeline_meta_;
+        struct TransportMeter {
+            double tempo;
+            int32_t numerator;
+            int32_t denominator;
+        };
+        std::optional<TransportMeter> transport_before_master_;
 
         // Schedules every regular-track MIDI clip against the master track's tempo curve
         // (see MidiClipReader::applyMasterTempoMapToMusicalClips).
@@ -533,6 +539,7 @@ namespace uapmd {
 
 
         void replaceMasterTimelineTrack(std::shared_ptr<TimelineTrack> track) override {
+            transport_before_master_.reset();
             master_timeline_track_ = std::move(track);
         }
 

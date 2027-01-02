@@ -55,7 +55,7 @@ namespace uapmd {
             });
 
             for (const auto& clip : clips) {
-                if (clip.clipType != ClipType::Midi)
+                if (!clip.enabled || clip.clipType != ClipType::Midi)
                     continue;
                 auto sourceNode = masterTrack->getSourceNode(clip.sourceNodeInstanceId);
                 auto* midiNode = dynamic_cast<MidiClipSourceNode*>(sourceNode.get());
@@ -65,14 +65,19 @@ namespace uapmd {
             }
         }
 
-        std::stable_sort(meta.tempoPoints.begin(), meta.tempoPoints.end(),
-            [](const MasterTimelineMeta::TempoPoint& a, const MasterTimelineMeta::TempoPoint& b) {
+        // Keep independent clips editable. At an exact collision the last
+        // event in clip ID order wins, separately for tempo and meter.
+        auto mergePoints = [](auto& points) {
+            std::stable_sort(points.begin(), points.end(), [](const auto& a, const auto& b) {
                 return a.timeSeconds < b.timeSeconds;
             });
-        std::stable_sort(meta.timeSignaturePoints.begin(), meta.timeSignaturePoints.end(),
-            [](const MasterTimelineMeta::TimeSignaturePoint& a, const MasterTimelineMeta::TimeSignaturePoint& b) {
-                return a.timeSeconds < b.timeSeconds;
+            auto end = std::unique(points.rbegin(), points.rend(), [](const auto& a, const auto& b) {
+                return a.timeSeconds == b.timeSeconds;
             });
+            points.erase(points.begin(), end.base());
+        };
+        mergePoints(meta.tempoPoints);
+        mergePoints(meta.timeSignaturePoints);
 
         std::vector<TempoMap::TempoPoint> mapTempo;
         mapTempo.reserve(meta.tempoPoints.size());

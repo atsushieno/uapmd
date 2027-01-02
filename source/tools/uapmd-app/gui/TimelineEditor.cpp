@@ -941,6 +941,39 @@ void TimelineEditor::selectClips(const std::vector<TimelineClipTarget>& clips, b
 }
 
 void TimelineEditor::renderClipEditMenu(int32_t trackIndex, int32_t clipId, double positionSeconds) {
+    auto& appModel = uapmd_app::AppModel::instance();
+    const bool busy = appModel.sequencer().engine()->commands().history().state().busy;
+    if (trackIndex == uapmd::kMasterTrackIndex) {
+        auto* master = appModel.getMasterTimelineTrack();
+        if (!master)
+            return;
+        const auto clips = master->clipManager().getAllClips();
+        if (clips.empty())
+            return;
+        auto queueDelete = [this, trackIndex](int32_t id) {
+            pending_clip_edit_ = [this, trackIndex, id] { removeClipFromTrack(trackIndex, id); };
+        };
+        ImGui::BeginDisabled(busy);
+        if (clipId >= 0 && contextActionMenuItem("Delete master clip"))
+            queueDelete(clipId);
+        // Allow deletion by name even when the clip is outside the visible range.
+        if ((clipId < 0 || clips.size() > 1) &&
+            ImGui::BeginMenu(clipId < 0 ? "Delete master clip" : "Delete other master clip")) {
+            for (const auto& clip : clips) {
+                if (clip.clipId == clipId)
+                    continue;
+                const auto label = std::format("#{}  {}  ({:.3f} s)", clip.clipId,
+                    clip.name.empty() ? "SMF Meta Events" : clip.name,
+                    static_cast<double>(clip.position.samples) / appModel.sampleRate());
+                if (contextActionMenuItem(label.c_str()))
+                    queueDelete(clip.clipId);
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        return;
+    }
     if (trackIndex < 0)
         return;
     if (clipId >= 0 && !buildClipActions().isSelected(trackIndex, clipId))
@@ -949,7 +982,6 @@ void TimelineEditor::renderClipEditMenu(int32_t trackIndex, int32_t clipId, doub
     const bool selected = selectionCount != 0;
     if (selected)
         ImGui::TextDisabled("%zu clip%s selected", selectionCount, selectionCount == 1 ? "" : "s");
-    const bool busy = uapmd_app::AppModel::instance().sequencer().engine()->commands().history().state().busy;
     ImGui::BeginDisabled(!selected || busy);
     if (contextActionMenuItem("Cut"))
         pending_clip_edit_ = [this] { deleteSelectedClips(true); };
@@ -1085,10 +1117,8 @@ void TimelineEditor::renderClipCommands(int32_t trackIndex, int32_t clipId, bool
         if (!enabled)
             ImGui::BeginDisabled();
         const auto label = std::string(command->title()) + "##" + std::string(command->id());
-        if (contextActionMenuItem(label.c_str())) {
-            command->invoke(target);
-            ImGui::CloseCurrentPopup();
-        }
+        renderAddinCommand(label.c_str(), dynamic_cast<uapmd_addin::CommandChoices*>(command),
+                           &target, [&] { command->invoke(target); });
         if (!enabled)
             ImGui::EndDisabled();
     }
@@ -1363,6 +1393,8 @@ void TimelineEditor::renderMasterTrackRow(const SequenceEditor::RenderContext& c
     // Gather individual clips; sort by timeline position so lanes are stable.
     auto clips = masterTrack->clipManager().getAllClips();
     std::sort(clips.begin(), clips.end(), [](const uapmd::ClipData& a, const uapmd::ClipData& b) {
+        if (a.position.samples == b.position.samples)
+            return a.clipId < b.clipId;
         return a.position.samples < b.position.samples;
     });
 
@@ -1383,8 +1415,8 @@ void TimelineEditor::renderMasterTrackRow(const SequenceEditor::RenderContext& c
         std::bit_cast<uint64_t>(projectEndSeconds), std::bit_cast<uint64_t>(sampleRate),
         masterTrack->properties().color.value_or(0x1000000));
     for (const auto& clip : clips)
-        signature += std::format("{}:{}:{}:{};",
-            clip.clipId, clip.position.samples, clip.durationSamples, clip.name);
+        signature += std::format("{}:{}:{}:{}:{};",
+            clip.clipId, clip.position.samples, clip.durationSamples, clip.enabled, clip.name);
     for (const auto& point : snapshot->tempoPoints)
         signature += std::format("t:{}:{}:{};", point.tickPosition,
             std::bit_cast<uint64_t>(point.timeSeconds), std::bit_cast<uint64_t>(point.bpm));
@@ -1422,17 +1454,13 @@ void TimelineEditor::renderMasterTrackRow(const SequenceEditor::RenderContext& c
         row.filepath = clip.filepath;
 
         const double startSeconds = static_cast<double>(clip.position.samples) / sampleRate;
-        // A meta clip carries only tempo and time-signature events. Whatever durationSamples it
-        // reports is just where its last meta event happens to sit, which says nothing about how
-        // far those events reach -- the tempo in effect at the last event carries on until another
-        // clip replaces it. So the region is the span the events govern: up to the next meta clip,
-        // or to the end of the project for the last one. Clips are sorted by position above, so
-        // the next one in the list is the next in time.
+        // A final tempo carries through to the next clip or project end. Keep the
+        // full authored span too, so overlapping maps occupy independent lanes.
         const double endSeconds = (i + 1 < clips.size())
             ? static_cast<double>(clips[i + 1].position.samples) / sampleRate
             : projectEndSeconds;
-        // Keep a sliver even where two meta clips share a position, so every one stays clickable.
-        const double durationSeconds = std::max(endSeconds - startSeconds, 0.25);
+        const double durationSeconds = std::max({endSeconds - startSeconds,
+            static_cast<double>(clip.durationSamples) / sampleRate, 0.25});
         row.duration       = std::format("{:.3f}s", durationSeconds);
         row.timelineStart  = axis.frameFromSeconds(startSeconds);
         row.timelineEnd    = std::max(row.timelineStart + 1,

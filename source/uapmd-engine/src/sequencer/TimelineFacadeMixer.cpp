@@ -260,9 +260,11 @@ namespace uapmd {
             TimelineTrack& track,
             int32_t clipIdentifier,
             std::string_view changeType) {
-                auto* clip = track.clipManager().getClip(clipIdentifier);
+        auto* clip = track.clipManager().getClip(clipIdentifier);
         if (!clip)
             return;
+        if (&track == master_timeline_track_.get() && changeType == ClipEnabledProperty::changeType)
+            applyMasterTempoMapToMusicalClips();
         emitClipChanged(track, *clip, std::string(changeType));
         if (clip->clipType == ClipType::Midi)
             emitMasterTrackChanged("master-track-content-changed");

@@ -548,8 +548,21 @@ namespace uapmd {
     void TimelineFacadeImpl::applyMasterTempoMapToMusicalClips() {
         auto meta = MidiClipReader::applyMasterTempoMapToMusicalClips(
             master_timeline_track_, timeline_tracks_, static_cast<double>(sampleRate_));
-        if (!meta.tempoPoints.empty())
-            timeline_.tempo = meta.tempoPoints.front().bpm;
+        // Trying a tempo map must not leave its last BPM or meter on the
+        // transport when the last master clip is disabled, deleted or undone.
+        if (!meta.empty() && !transport_before_master_)
+            transport_before_master_ = TransportMeter{
+                timeline_.tempo, timeline_.timeSignatureNumerator, timeline_.timeSignatureDenominator};
+        if (transport_before_master_) {
+            const auto& previous = *transport_before_master_;
+            timeline_.tempo = meta.tempoPoints.empty() ? previous.tempo : meta.tempoPoints.front().bpm;
+            if (meta.timeSignaturePoints.empty()) {
+                timeline_.timeSignatureNumerator = previous.numerator;
+                timeline_.timeSignatureDenominator = previous.denominator;
+            }
+            if (meta.empty())
+                transport_before_master_.reset();
+        }
         master_timeline_meta_ = std::move(meta);
     }
 
